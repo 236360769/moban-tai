@@ -1,0 +1,37 @@
+import { rejectCrossSite } from "@/lib/csrf";
+import { getTemplate, softDelete, updateTemplate } from "@/lib/store";
+import type { TemplateInput } from "@/lib/types";
+
+export async function GET(_request: Request, context: { params: Promise<{ id: string }> }) {
+  const { id } = await context.params;
+  const template = await getTemplate(id);
+  if (!template) return Response.json({ error: "模板不存在" }, { status: 404 });
+  return Response.json({ template });
+}
+
+export async function PUT(request: Request, context: { params: Promise<{ id: string }> }) {
+  const blocked = rejectCrossSite(request);
+  if (blocked) return blocked;
+  const { id } = await context.params;
+  try {
+    const body = (await request.json()) as TemplateInput & { note?: string };
+    const template = await updateTemplate(id, body, body.note || "保存修改");
+    return Response.json({ template });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "保存失败";
+    return Response.json({ error: message }, { status: 400 });
+  }
+}
+
+export async function DELETE(request: Request, context: { params: Promise<{ id: string }> }) {
+  const blocked = rejectCrossSite(request);
+  if (blocked) return blocked;
+  const { id } = await context.params;
+  try {
+    await softDelete(id);
+    return Response.json({ ok: true });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "删除失败";
+    return Response.json({ error: message }, { status: 400 });
+  }
+}

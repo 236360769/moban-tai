@@ -1,0 +1,914 @@
+"use client";
+
+import { useEffect, useMemo, useState } from "react";
+import { toast } from "sonner";
+import {
+  ArchiveRestore,
+  Copy,
+  FilePlus2,
+  History,
+  Pencil,
+  Plus,
+  Search,
+  Trash2,
+} from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import {
+  CATEGORIES,
+  SPECIALTIES,
+  STAGES,
+  STATUSES,
+  type RevisionRecord,
+  type Section,
+  type TemplateInput,
+  type TemplateRecord,
+} from "@/lib/types";
+
+const emptyDraft = (): TemplateInput => ({
+  code: "",
+  name: "",
+  category: "过程表单",
+  stage: "通用",
+  specialty: "通用",
+  status: "待核",
+  version: "",
+  summary: "",
+  usageNotes: "",
+  sourceNote: "手工新建",
+  sections: [
+    { id: crypto.randomUUID(), type: "heading", text: "新模板" },
+    { id: crypto.randomUUID(), type: "paragraph", text: "在这里写模板说明或条款。" },
+  ],
+  body: "",
+});
+
+function statusClass(status: string) {
+  if (status === "现行") return "bg-emerald-700 text-white";
+  if (status === "历史") return "bg-stone-500 text-white";
+  return "bg-amber-600 text-white";
+}
+
+async function api<T>(url: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(url, {
+    ...init,
+    headers: { "content-type": "application/json", ...(init?.headers ?? {}) },
+  });
+  const data = (await response.json()) as T & { error?: string };
+  if (!response.ok) throw new Error(data.error || "请求失败");
+  return data;
+}
+
+export function TemplateDesk() {
+  const [templates, setTemplates] = useState<TemplateRecord[]>([]);
+  const [trash, setTrash] = useState<TemplateRecord[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [query, setQuery] = useState("");
+  const [category, setCategory] = useState("全部");
+  const [stage, setStage] = useState("全部");
+  const [status, setStatus] = useState("全部");
+  const [view, setView] = useState<"library" | "trash">("library");
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState<TemplateInput | null>(null);
+  const [creating, setCreating] = useState(false);
+  const [pendingDelete, setPendingDelete] = useState<TemplateRecord | null>(null);
+  const [fillOpen, setFillOpen] = useState(false);
+  const [revisions, setRevisions] = useState<RevisionRecord[]>([]);
+  const [showRevisions, setShowRevisions] = useState(false);
+
+  async function reload(keepId?: string | null) {
+    setLoading(true);
+    setError("");
+    try {
+      const [live, deleted] = await Promise.all([
+        api<{ templates: TemplateRecord[] }>("/api/templates"),
+        api<{ templates: TemplateRecord[] }>("/api/templates?trash=1"),
+      ]);
+      setTemplates(live.templates);
+      setTrash(deleted.templates);
+      const nextId = keepId ?? selectedId;
+      if (nextId && ![...live.templates, ...deleted.templates].some((item) => item.id === nextId)) {
+        setSelectedId(live.templates[0]?.id ?? null);
+      } else if (!nextId) {
+        setSelectedId(live.templates[0]?.id ?? null);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "模板库读取失败");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    // Initial library load. The lint rule flags the loading flag set at the start of reload.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    void reload(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  function closePanels() {
+    setShowRevisions(false);
+    setFillOpen(false);
+    setRevisions([]);
+  }
+
+  const pool = view === "trash" ? trash : templates;
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return pool.filter((item) => {
+      if (category !== "全部" && item.category !== category) return false;
+      if (stage !== "全部" && item.stage !== stage) return false;
+      if (status !== "全部" && item.status !== status) return false;
+      if (!q) return true;
+      const hay = `${item.name} ${item.code} ${item.summary} ${item.body} ${item.usageNotes}`.toLowerCase();
+      return hay.includes(q);
+    });
+  }, [pool, query, category, stage, status]);
+
+  const selected = pool.find((item) => item.id === selectedId) ?? filtered[0] ?? null;
+
+  function startCreate() {
+    setCreating(true);
+    setEditing(true);
+    setDraft(emptyDraft());
+    setSelectedId(null);
+    setView("library");
+    closePanels();
+  }
+
+  function startEdit(item: TemplateRecord) {
+    setCreating(false);
+    setEditing(true);
+    setDraft({
+      code: item.code,
+      name: item.name,
+      category: item.category,
+      stage: item.stage,
+      specialty: item.specialty,
+      status: item.status,
+      version: item.version,
+      summary: item.summary,
+      usageNotes: item.usageNotes,
+      sourceNote: item.sourceNote,
+      sections: item.sections,
+      body: item.body,
+    });
+  }
+
+  async function saveDraft() {
+    if (!draft) return;
+    try {
+      if (creating) {
+        const result = await api<{ template: TemplateRecord }>("/api/templates", {
+          method: "POST",
+          body: JSON.stringify(draft),
+        });
+        toast.success("模板已新增");
+        setEditing(false);
+        setCreating(false);
+        setSelectedId(result.template.id);
+        await reload(result.template.id);
+      } else if (selected) {
+        const result = await api<{ template: TemplateRecord }>(`/api/templates/${selected.id}`, {
+          method: "PUT",
+          body: JSON.stringify({ ...draft, note: "保存格式与内容" }),
+        });
+        toast.success("已保存，并留下修订记录");
+        setEditing(false);
+        await reload(result.template.id);
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "保存失败");
+    }
+  }
+
+  async function confirmDelete() {
+    if (!pendingDelete) return;
+    try {
+      await api(`/api/templates/${pendingDelete.id}`, { method: "DELETE" });
+      toast.success("已移入回收站");
+      setPendingDelete(null);
+      setEditing(false);
+      await reload(null);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "删除失败");
+    }
+  }
+
+  async function restore(item: TemplateRecord) {
+    try {
+      await api(`/api/templates/${item.id}/restore`, { method: "POST", body: "{}" });
+      toast.success("已恢复到模板库");
+      setView("library");
+      await reload(item.id);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "恢复失败");
+    }
+  }
+
+  async function duplicate(item: TemplateRecord) {
+    try {
+      const result = await api<{ template: TemplateRecord }>(`/api/templates/${item.id}/duplicate`, {
+        method: "POST",
+        body: "{}",
+      });
+      toast.success("已复制一份，状态为待核");
+      await reload(result.template.id);
+      setSelectedId(result.template.id);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "复制失败");
+    }
+  }
+
+  async function openRevisions(item: TemplateRecord) {
+    try {
+      const result = await api<{ revisions: RevisionRecord[] }>(`/api/templates/${item.id}/revisions`);
+      setRevisions(result.revisions);
+      setShowRevisions(true);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "修订记录读取失败");
+    }
+  }
+
+  async function rollback(revisionId: string) {
+    if (!selected) return;
+    try {
+      await api(`/api/templates/${selected.id}/revisions`, {
+        method: "POST",
+        body: JSON.stringify({ revisionId }),
+      });
+      toast.success("已恢复到该修订");
+      setShowRevisions(false);
+      await reload(selected.id);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "恢复修订失败");
+    }
+  }
+
+  return (
+    <div className="flex min-h-screen flex-col">
+      <header className="border-b bg-card/80 px-4 py-4 md:px-6">
+        <div className="mx-auto flex max-w-[1440px] flex-col gap-3 md:flex-row md:items-end md:justify-between">
+          <div>
+            <p className="text-xs tracking-[0.18em] text-muted-foreground">招标 · 采购 · 合同</p>
+            <h1 className="text-2xl font-semibold">招采合同模板台</h1>
+            <p className="mt-1 max-w-2xl text-sm text-muted-foreground">
+              按知识库模板查阅、新增、改格式和正文。待核模板先对照原件，再拿去套用。
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              variant={view === "library" ? "default" : "outline"}
+              onClick={() => {
+                setView("library");
+                closePanels();
+              }}
+            >
+              模板库 {templates.length}
+            </Button>
+            <Button
+              variant={view === "trash" ? "default" : "outline"}
+              onClick={() => {
+                setView("trash");
+                closePanels();
+              }}
+            >
+              回收站 {trash.length}
+            </Button>
+            <Button onClick={startCreate}>
+              <FilePlus2 />
+              新增模板
+            </Button>
+          </div>
+        </div>
+      </header>
+
+      <div className="mx-auto grid w-full max-w-[1440px] flex-1 gap-4 px-4 py-4 md:grid-cols-[280px_minmax(0,1fr)] md:px-6">
+        <aside className="flex flex-col gap-3">
+          <div className="relative">
+            <Search className="pointer-events-none absolute top-2 left-2 size-4 text-muted-foreground" />
+            <Input className="pl-8" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="搜名称、编号、正文" />
+          </div>
+          <FilterSelect label="类别" value={category} onChange={setCategory} options={["全部", ...CATEGORIES]} />
+          <FilterSelect label="阶段" value={stage} onChange={setStage} options={["全部", ...STAGES]} />
+          <FilterSelect label="状态" value={status} onChange={setStatus} options={["全部", ...STATUSES]} />
+          <div className="min-h-0 flex-1 overflow-auto rounded-xl border bg-card">
+            {loading ? <p className="p-4 text-sm text-muted-foreground">正在读取模板库…</p> : null}
+            {error ? <p className="p-4 text-sm text-destructive">{error}</p> : null}
+            {!loading && !error && filtered.length === 0 ? (
+              <p className="p-4 text-sm text-muted-foreground">
+                {view === "trash" ? "回收站是空的。" : "没有符合条件的模板。可以换个筛选，或新增一份。"}
+              </p>
+            ) : null}
+            <ul>
+              {filtered.map((item) => (
+                <li key={item.id}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedId(item.id);
+                      setEditing(false);
+                      setCreating(false);
+                      closePanels();
+                    }}
+                    className={`flex w-full flex-col gap-1 border-b px-3 py-3 text-left hover:bg-muted ${selected?.id === item.id && !creating ? "bg-muted" : ""}`}
+                  >
+                    <span className="flex items-center justify-between gap-2">
+                      <span className="font-medium">{item.name}</span>
+                      <Badge className={statusClass(item.status)}>{item.status}</Badge>
+                    </span>
+                    <span className="text-xs text-muted-foreground">
+                      {item.code} · {item.category} · {item.stage}
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </aside>
+
+        <main className="min-w-0 rounded-xl border bg-card p-4 md:p-6">
+          {editing && draft ? (
+            <Editor
+              draft={draft}
+              creating={creating}
+              onChange={setDraft}
+              onCancel={() => {
+                setEditing(false);
+                setCreating(false);
+              }}
+              onSave={() => void saveDraft()}
+            />
+          ) : selected ? (
+            <div className="flex flex-col gap-4">
+              <div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2 className="text-xl font-semibold">{selected.name}</h2>
+                    <Badge className={statusClass(selected.status)}>{selected.status}</Badge>
+                  </div>
+                  <p className="mt-1 text-sm text-muted-foreground">
+                    {selected.code}
+                    {selected.version ? ` · ${selected.version}` : ""} · {selected.category} · {selected.stage} · {selected.specialty}
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {view === "trash" ? (
+                    <Button onClick={() => void restore(selected)}>
+                      <ArchiveRestore />
+                      恢复
+                    </Button>
+                  ) : (
+                    <>
+                      <Button variant="outline" onClick={() => startEdit(selected)}>
+                        <Pencil />
+                        改格式和内容
+                      </Button>
+                      <Button variant="outline" onClick={() => setFillOpen(true)}>
+                        填写一份
+                      </Button>
+                      <Button variant="outline" onClick={() => void duplicate(selected)}>
+                        <Copy />
+                        复制
+                      </Button>
+                      <Button
+                        variant="outline"
+                        onClick={() => {
+                          if (showRevisions) {
+                            setShowRevisions(false);
+                            return;
+                          }
+                          void openRevisions(selected);
+                        }}
+                      >
+                        <History />
+                        修订
+                      </Button>
+                      <Button variant="destructive" onClick={() => setPendingDelete(selected)}>
+                        <Trash2 />
+                        删除
+                      </Button>
+                    </>
+                  )}
+                </div>
+              </div>
+
+              {selected.status !== "现行" ? (
+                <p className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-950">
+                  这份模板当前是「{selected.status}」。套用前先对照原件和使用说明，不要把历史审批栏或旧签约主体直接拿去用。
+                </p>
+              ) : null}
+
+              <p className="text-sm leading-6">{selected.summary}</p>
+              <Tabs defaultValue="format">
+                <TabsList>
+                  <TabsTrigger value="format">格式预览</TabsTrigger>
+                  <TabsTrigger value="body">正文</TabsTrigger>
+                  <TabsTrigger value="notes">使用说明</TabsTrigger>
+                </TabsList>
+                <TabsContent value="format" className="pt-4">
+                  <Preview sections={selected.sections} />
+                </TabsContent>
+                <TabsContent value="body" className="pt-4">
+                  {selected.body ? (
+                    <pre className="whitespace-pre-wrap rounded-lg bg-muted/60 p-4 font-sans text-sm leading-7">{selected.body}</pre>
+                  ) : (
+                    <p className="text-sm text-muted-foreground">这份模板还没有合同正文。可以在编辑里补上，或只维护上面的表格格式。</p>
+                  )}
+                </TabsContent>
+                <TabsContent value="notes" className="space-y-3 pt-4 text-sm leading-6">
+                  <p>{selected.usageNotes || "暂无使用说明。"}</p>
+                  <p className="text-muted-foreground">来源：{selected.sourceNote || "未注明"}</p>
+                </TabsContent>
+              </Tabs>
+
+              {fillOpen ? <FillPanel template={selected} onClose={() => setFillOpen(false)} /> : null}
+              {showRevisions && view === "library" ? (
+                <div className="rounded-lg border p-3">
+                  <div className="mb-2 flex items-center justify-between">
+                    <h3 className="font-medium">修订记录</h3>
+                    <Button variant="ghost" size="sm" onClick={() => setShowRevisions(false)}>
+                      关闭
+                    </Button>
+                  </div>
+                  {revisions.length === 0 ? <p className="text-sm text-muted-foreground">还没有修订。保存一次修改后会出现在这里。</p> : null}
+                  <ul className="space-y-2">
+                    {revisions.map((revision) => (
+                      <li key={revision.id} className="flex items-center justify-between gap-2 text-sm">
+                        <span>
+                          {new Date(revision.createdAt).toLocaleString("zh-CN", { timeZone: "Asia/Shanghai" })} · {revision.note}
+                        </span>
+                        <Button size="sm" variant="outline" onClick={() => void rollback(revision.id)}>
+                          回到此版
+                        </Button>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
+            </div>
+          ) : (
+            <div className="flex h-full min-h-64 flex-col items-start justify-center gap-3">
+              <h2 className="text-lg font-medium">还没有打开模板</h2>
+              <p className="text-sm text-muted-foreground">从左侧选一份，或新增一份空白模板。</p>
+              <Button onClick={startCreate}>
+                <Plus />
+                新增模板
+              </Button>
+            </div>
+          )}
+        </main>
+      </div>
+
+      <AlertDialog open={Boolean(pendingDelete)} onOpenChange={(open) => !open && setPendingDelete(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>删除这份模板？</AlertDialogTitle>
+            <AlertDialogDescription>
+              「{pendingDelete?.name}」会进入回收站，之后可以恢复。模板库里不再显示。
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>取消</AlertDialogCancel>
+            <AlertDialogAction onClick={() => void confirmDelete()}>移入回收站</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </div>
+  );
+}
+
+function FilterSelect({
+  label,
+  value,
+  onChange,
+  options,
+}: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  options: readonly string[];
+}) {
+  return (
+    <label className="grid gap-1 text-sm">
+      <span className="text-muted-foreground">{label}</span>
+      <Select value={value} onValueChange={(next) => onChange(String(next ?? "全部"))}>
+        <SelectTrigger className="w-full">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          {options.map((option) => (
+            <SelectItem key={option} value={option}>
+              {option}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </label>
+  );
+}
+
+function Preview({ sections }: { sections: Section[] }) {
+  if (sections.length === 0) return <p className="text-sm text-muted-foreground">还没有格式段落。</p>;
+  return (
+    <article className="space-y-4 rounded-lg border bg-background p-4 md:p-6">
+      {sections.map((section) => (
+        <SectionView key={section.id} section={section} />
+      ))}
+    </article>
+  );
+}
+
+function SectionView({ section }: { section: Section }) {
+  if (section.type === "heading") return <h3 className="text-lg font-semibold">{section.text}</h3>;
+  if (section.type === "paragraph") return <p className="text-sm leading-7 whitespace-pre-wrap">{section.text}</p>;
+  if (section.type === "fields") {
+    return (
+      <div>
+        {section.title ? <h4 className="mb-2 font-medium">{section.title}</h4> : null}
+        <dl className="grid gap-2 md:grid-cols-2">
+          {section.items.map((item, index) => (
+            <div key={`${item.label}-${index}`} className="rounded-md border px-3 py-2">
+              <dt className="text-xs text-muted-foreground">{item.label}</dt>
+              <dd className="text-sm">{item.value || "　"}</dd>
+            </div>
+          ))}
+        </dl>
+      </div>
+    );
+  }
+  if (section.type === "table") {
+    return (
+      <div className="overflow-auto">
+        {section.title ? <h4 className="mb-2 font-medium">{section.title}</h4> : null}
+        <table className="w-full min-w-[480px] border-collapse text-sm">
+          <thead>
+            <tr>
+              {section.columns.map((column) => (
+                <th key={column} className="border bg-teal-700 px-2 py-2 text-left font-medium text-white">
+                  {column}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {section.rows.map((row, rowIndex) => (
+              <tr key={rowIndex}>
+                {section.columns.map((_, colIndex) => (
+                  <td key={colIndex} className="border px-2 py-2 align-top">
+                    {row[colIndex] || "　"}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    );
+  }
+  if (section.type === "checklist") {
+    return (
+      <div>
+        {section.title ? <h4 className="mb-2 font-medium">{section.title}</h4> : null}
+        <ul className="space-y-1 text-sm">
+          {section.items.map((item) => (
+            <li key={item}>☐ {item}</li>
+          ))}
+        </ul>
+      </div>
+    );
+  }
+  return (
+    <div>
+      {section.title ? <h4 className="mb-2 font-medium">{section.title}</h4> : null}
+      <div className="grid gap-2 md:grid-cols-2">
+        {section.roles.map((role) => (
+          <div key={role} className="rounded-md border px-3 py-4 text-sm">
+            {role}：____________　　日期：________
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function Editor({
+  draft,
+  creating,
+  onChange,
+  onCancel,
+  onSave,
+}: {
+  draft: TemplateInput;
+  creating: boolean;
+  onChange: (draft: TemplateInput) => void;
+  onCancel: () => void;
+  onSave: () => void;
+}) {
+  function patch(partial: Partial<TemplateInput>) {
+    onChange({ ...draft, ...partial });
+  }
+
+  function updateSection(id: string, next: Section) {
+    patch({ sections: draft.sections.map((section) => (section.id === id ? next : section)) });
+  }
+
+  function move(id: string, direction: -1 | 1) {
+    const index = draft.sections.findIndex((section) => section.id === id);
+    const target = index + direction;
+    if (index < 0 || target < 0 || target >= draft.sections.length) return;
+    const sections = [...draft.sections];
+    const [item] = sections.splice(index, 1);
+    sections.splice(target, 0, item);
+    patch({ sections });
+  }
+
+  function addSection(type: Section["type"]) {
+    const id = crypto.randomUUID();
+    const created: Section =
+      type === "heading"
+        ? { id, type, text: "新标题" }
+        : type === "paragraph"
+          ? { id, type, text: "" }
+          : type === "fields"
+            ? { id, type, title: "字段", items: [{ label: "项目", value: "" }] }
+            : type === "table"
+              ? { id, type, title: "表格", columns: ["列1", "列2"], rows: [["", ""]] }
+              : type === "checklist"
+                ? { id, type, title: "勾选", items: ["待确认事项"] }
+                : { id, type: "signoff", title: "签署", roles: ["经办"] };
+    patch({ sections: [...draft.sections, created] });
+  }
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-xl font-semibold">{creating ? "新增模板" : "修改格式和内容"}</h2>
+        <div className="flex gap-2">
+          <Button variant="outline" onClick={onCancel}>
+            取消
+          </Button>
+          <Button onClick={onSave}>保存</Button>
+        </div>
+      </div>
+      <div className="grid gap-3 md:grid-cols-2">
+        <Field label="名称" value={draft.name} onChange={(name) => patch({ name })} />
+        <Field label="编号" value={draft.code} onChange={(code) => patch({ code })} />
+        <Field label="版本" value={draft.version} onChange={(version) => patch({ version })} />
+        <FilterSelect label="类别" value={draft.category} onChange={(category) => patch({ category })} options={CATEGORIES} />
+        <FilterSelect label="阶段" value={draft.stage} onChange={(stage) => patch({ stage })} options={STAGES} />
+        <FilterSelect label="专业" value={draft.specialty} onChange={(specialty) => patch({ specialty })} options={SPECIALTIES} />
+        <FilterSelect label="状态" value={draft.status} onChange={(status) => patch({ status })} options={STATUSES} />
+      </div>
+      <label className="grid gap-1 text-sm">
+        <span>摘要</span>
+        <Textarea value={draft.summary} onChange={(e) => patch({ summary: e.target.value })} />
+      </label>
+      <label className="grid gap-1 text-sm">
+        <span>使用说明</span>
+        <Textarea value={draft.usageNotes} onChange={(e) => patch({ usageNotes: e.target.value })} />
+      </label>
+      <label className="grid gap-1 text-sm">
+        <span>来源说明</span>
+        <Input value={draft.sourceNote} onChange={(e) => patch({ sourceNote: e.target.value })} />
+      </label>
+
+      <div className="flex flex-wrap gap-2">
+        <Button variant="outline" size="sm" onClick={() => addSection("heading")}>加标题</Button>
+        <Button variant="outline" size="sm" onClick={() => addSection("paragraph")}>加段落</Button>
+        <Button variant="outline" size="sm" onClick={() => addSection("fields")}>加字段</Button>
+        <Button variant="outline" size="sm" onClick={() => addSection("table")}>加表格</Button>
+        <Button variant="outline" size="sm" onClick={() => addSection("checklist")}>加勾选</Button>
+        <Button variant="outline" size="sm" onClick={() => addSection("signoff")}>加签署栏</Button>
+      </div>
+
+      <div className="space-y-3">
+        {draft.sections.map((section) => (
+          <div key={section.id} className="rounded-lg border p-3">
+            <div className="mb-2 flex flex-wrap gap-2">
+              <Badge variant="outline">{sectionLabel(section.type)}</Badge>
+              <Button size="xs" variant="ghost" onClick={() => move(section.id, -1)}>上移</Button>
+              <Button size="xs" variant="ghost" onClick={() => move(section.id, 1)}>下移</Button>
+              <Button size="xs" variant="ghost" onClick={() => patch({ sections: draft.sections.filter((item) => item.id !== section.id) })}>
+                删除此段
+              </Button>
+            </div>
+            <SectionEditor section={section} onChange={(next) => updateSection(section.id, next)} />
+          </div>
+        ))}
+      </div>
+
+      <label className="grid gap-1 text-sm">
+        <span>合同或文件正文</span>
+        <Textarea className="min-h-48" value={draft.body} onChange={(e) => patch({ body: e.target.value })} />
+      </label>
+    </div>
+  );
+}
+
+function sectionLabel(type: Section["type"]) {
+  return { heading: "标题", paragraph: "段落", fields: "字段", table: "表格", checklist: "勾选", signoff: "签署" }[type];
+}
+
+function SectionEditor({ section, onChange }: { section: Section; onChange: (section: Section) => void }) {
+  if (section.type === "heading" || section.type === "paragraph") {
+    return <Textarea value={section.text} onChange={(e) => onChange({ ...section, text: e.target.value })} />;
+  }
+  if (section.type === "fields") {
+    return (
+      <div className="space-y-2">
+        <Input value={section.title} onChange={(e) => onChange({ ...section, title: e.target.value })} />
+        {section.items.map((item, index) => (
+          <div key={index} className="grid gap-2 md:grid-cols-2">
+            <Input
+              value={item.label}
+              onChange={(e) => {
+                const items = section.items.map((row, i) => (i === index ? { ...row, label: e.target.value } : row));
+                onChange({ ...section, items });
+              }}
+            />
+            <Input
+              value={item.value}
+              onChange={(e) => {
+                const items = section.items.map((row, i) => (i === index ? { ...row, value: e.target.value } : row));
+                onChange({ ...section, items });
+              }}
+            />
+          </div>
+        ))}
+        <Button size="sm" variant="outline" onClick={() => onChange({ ...section, items: [...section.items, { label: "新字段", value: "" }] })}>
+          加一行字段
+        </Button>
+      </div>
+    );
+  }
+  if (section.type === "table") {
+    return (
+      <div className="space-y-2">
+        <Input value={section.title} onChange={(e) => onChange({ ...section, title: e.target.value })} />
+        <Label>表头，用顿号或逗号分隔</Label>
+        <Input
+          value={section.columns.join("，")}
+          onChange={(e) => {
+            const columns = e.target.value.split(/[，,]/).map((item) => item.trim()).filter(Boolean);
+            const rows = section.rows.map((row) => columns.map((_, index) => row[index] ?? ""));
+            onChange({ ...section, columns: columns.length ? columns : ["列1"], rows });
+          }}
+        />
+        {section.rows.map((row, rowIndex) => (
+          <div key={rowIndex} className="grid gap-2" style={{ gridTemplateColumns: `repeat(${Math.max(section.columns.length, 1)}, minmax(0, 1fr))` }}>
+            {section.columns.map((_, colIndex) => (
+              <Input
+                key={colIndex}
+                value={row[colIndex] ?? ""}
+                onChange={(e) => {
+                  const rows = section.rows.map((current, i) =>
+                    i === rowIndex ? current.map((cell, j) => (j === colIndex ? e.target.value : cell)) : current,
+                  );
+                  onChange({ ...section, rows });
+                }}
+              />
+            ))}
+          </div>
+        ))}
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={() => onChange({ ...section, rows: [...section.rows, section.columns.map(() => "")] })}
+        >
+          加一行
+        </Button>
+      </div>
+    );
+  }
+  if (section.type === "checklist") {
+    return (
+      <div className="space-y-2">
+        <Input value={section.title} onChange={(e) => onChange({ ...section, title: e.target.value })} />
+        <Textarea
+          value={section.items.join("\n")}
+          onChange={(e) => onChange({ ...section, items: e.target.value.split("\n") })}
+        />
+      </div>
+    );
+  }
+  return (
+    <div className="space-y-2">
+      <Input value={section.title} onChange={(e) => onChange({ ...section, title: e.target.value })} />
+      <Textarea value={section.roles.join("\n")} onChange={(e) => onChange({ ...section, roles: e.target.value.split("\n").filter(Boolean) })} />
+    </div>
+  );
+}
+
+function Field({ label, value, onChange }: { label: string; value: string; onChange: (value: string) => void }) {
+  return (
+    <label className="grid gap-1 text-sm">
+      <span>{label}</span>
+      <Input value={value} onChange={(e) => onChange(e.target.value)} />
+    </label>
+  );
+}
+
+function FillPanel({ template, onClose }: { template: TemplateRecord; onClose: () => void }) {
+  const blanks = useMemo(() => collectBlanks(template), [template]);
+  const [values, setValues] = useState<Record<string, string>>({});
+  const filled = useMemo(() => applyFill(template, values), [template, values]);
+
+  return (
+    <div className="rounded-lg border p-3">
+      <div className="mb-3 flex items-center justify-between gap-2">
+        <h3 className="font-medium">填写一份（不改模板）</h3>
+        <Button variant="ghost" size="sm" onClick={onClose}>关闭</Button>
+      </div>
+      {blanks.length === 0 ? <p className="text-sm text-muted-foreground">这份模板没有识别到待填空位。仍可复制下方全文。</p> : null}
+      <div className="grid gap-2 md:grid-cols-2">
+        {blanks.map((blank) => (
+          <label key={blank} className="grid gap-1 text-sm">
+            <span className="text-muted-foreground">{blank}</span>
+            <Input value={values[blank] ?? ""} onChange={(e) => setValues({ ...values, [blank]: e.target.value })} />
+          </label>
+        ))}
+      </div>
+      <pre className="mt-3 max-h-72 overflow-auto whitespace-pre-wrap rounded-md bg-muted/60 p-3 font-sans text-sm leading-6">{filled}</pre>
+      <Button
+        className="mt-3"
+        variant="outline"
+        onClick={() => {
+          void navigator.clipboard.writeText(filled);
+          toast.success("填写稿已复制");
+        }}
+      >
+        复制填写稿
+      </Button>
+    </div>
+  );
+}
+
+function collectBlanks(template: TemplateRecord): string[] {
+  const text = `${JSON.stringify(template.sections)}\n${template.body}`;
+  const found = new Set<string>();
+  for (const match of text.matchAll(/【[^】]{0,40}】|_{2,}|待填/g)) found.add(match[0]);
+  return [...found].slice(0, 40);
+}
+
+function applyFill(template: TemplateRecord, values: Record<string, string>): string {
+  let text = renderPlain(template);
+  for (const [blank, value] of Object.entries(values)) {
+    if (!value) continue;
+    text = text.split(blank).join(value);
+  }
+  return text;
+}
+
+function renderPlain(template: TemplateRecord): string {
+  const lines = [template.name, template.code, ""];
+  for (const section of template.sections) {
+    if (section.type === "heading" || section.type === "paragraph") lines.push(section.text, "");
+    if (section.type === "fields") {
+      lines.push(section.title);
+      for (const item of section.items) lines.push(`${item.label}：${item.value}`);
+      lines.push("");
+    }
+    if (section.type === "table") {
+      lines.push(section.title);
+      lines.push(section.columns.join(" | "));
+      for (const row of section.rows) lines.push(row.join(" | "));
+      lines.push("");
+    }
+    if (section.type === "checklist") {
+      lines.push(section.title);
+      for (const item of section.items) lines.push(`☐ ${item}`);
+      lines.push("");
+    }
+    if (section.type === "signoff") {
+      lines.push(section.title);
+      for (const role of section.roles) lines.push(`${role}：`);
+      lines.push("");
+    }
+  }
+  if (template.body) lines.push(template.body);
+  return lines.join("\n");
+}
