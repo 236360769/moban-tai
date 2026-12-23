@@ -30,6 +30,31 @@
 - 待核：名称或结构已知，但原件字段未抽全，或适用范围还要再核。现行模板改过内容后也会回到待核。
 - 历史：旧版或已审批的历史标准文本，不能直接当作现行空白合同套用。
 
+## 在 Mac 和 Windows 上使用
+
+桌面版把模板台装进本机窗口，数据保存在这台电脑上，不依赖浏览器里的线上地址。
+
+- Mac：打开 `moban-tai-mac-arm64.dmg`（Apple 芯片）或 `moban-tai-mac-x64.dmg`（Intel），把「招采合同模板台」拖进应用程序。
+- Windows 10 和 Windows 11：运行 `moban-tai-windows-x64.exe`，按提示安装。
+
+安装包在 GitHub 仓库的 Releases 或 Actions 产物里。当前安装包没有代码签名。Mac 若提示无法验证开发者，在「系统设置 → 隐私与安全性」里选择仍要打开。Windows 若出现 SmartScreen 提示，选择「更多信息」后再运行。
+
+本机数据位置：
+
+- Mac：`~/Library/Application Support/招采合同模板台/data`
+- Windows：`%APPDATA%\招采合同模板台\data`
+
+桌面上的确认人记为「本机用户」。若要同步到知识库的 GitHub 仓库，在启动前设置环境变量 `GITHUB_TOKEN`。没有令牌时，修改仍保存在这台电脑上。
+
+自己构建安装包需要 Node.js 22。Mac 安装包要在 Mac 上构建，Windows 安装包要在 Windows 上构建：
+
+```bash
+npm ci
+npm run desktop:dist
+```
+
+推送 `v` 开头的标签后，GitHub Actions 会分别构建 Mac 和 Windows 安装包。
+
 ## 本地运行
 
 ```bash

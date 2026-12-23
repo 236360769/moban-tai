@@ -7,7 +7,8 @@ import { usageNotice } from "@/lib/notice";
 import type { Section, TemplateRecord } from "@/lib/types";
 
 async function fontBytes(): Promise<Buffer> {
-  const file = path.join(process.cwd(), "fonts", "DroidSansFallbackFull.ttf");
+  const root = process.env.MOBAN_APP_ROOT?.trim() || process.cwd();
+  const file = path.join(root, "fonts", "DroidSansFallbackFull.ttf");
   try {
     return await readFile(file);
   } catch {

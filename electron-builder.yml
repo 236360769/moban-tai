@@ -1,0 +1,35 @@
+appId: bot.grok.moban-tai
+productName: 招采合同模板台
+copyright: 招采合同模板台
+asar: true
+afterPack: scripts/after-pack.mjs
+directories:
+  output: dist-desktop
+files:
+  - desktop/**/*
+  - package.json
+extraResources:
+  - from: desktop-app
+    to: app
+    filter:
+      - "**/*"
+      - "**/node_modules/**"
+      - "**/.next/**"
+mac:
+  category: public.app-category.business
+  target:
+    - dmg
+    - zip
+  artifactName: moban-tai-mac-${arch}.${ext}
+win:
+  target:
+    - nsis
+  artifactName: moban-tai-windows-${arch}.${ext}
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  shortcutName: 招采合同模板台
+  uninstallDisplayName: 招采合同模板台
+linux:
+  target:
+    - dir

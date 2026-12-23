@@ -100,6 +100,13 @@ async function seedIfEmpty(): Promise<void> {
       ],
     );
   }
+  await sql(
+    `update templates
+     set status = '待核', confirmed_by = '', confirmed_at = null
+     where deleted_at is null
+       and status = '现行'
+       and (confirmed_by = '' or checked_source = '')`,
+  );
 }
 
 export async function listTemplates(includeDeleted: boolean): Promise<TemplateRecord[]> {

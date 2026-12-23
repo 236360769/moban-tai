@@ -2,11 +2,17 @@
   "name": "zhaocai-moban-tai",
   "version": "0.1.0",
   "private": true,
+  "main": "desktop/main.mjs",
+  "author": "招采合同模板台",
+  "description": "招采合同模板台桌面版",
   "scripts": {
     "dev": "next dev",
     "build": "next build && node scripts/migrate.mjs",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "desktop:prepare": "node scripts/prepare-desktop.mjs",
+    "desktop:dist": "npm run build && npm run desktop:prepare && electron-builder --config electron-builder.yml",
+    "desktop": "electron desktop/main.mjs"
   },
   "dependencies": {
     "@base-ui/react": "^1.10.0",
@@ -41,6 +47,8 @@
     "@types/pg": "^8.23.1",
     "@types/react": "^19",
     "@types/react-dom": "^19",
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
     "eslint": "^10",
     "eslint-config-next": "16.5.3",
     "tailwindcss": "4.3.3",
