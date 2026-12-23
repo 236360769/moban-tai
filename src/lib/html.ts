@@ -119,7 +119,10 @@ function takeRows(lines: string[], index: number, columns: number, bodyRows: num
 
 export function bodyToHtml(value: string): string {
   if (!value.trim()) return "";
-  return looksLikeHtml(value) ? sanitizeHtml(value) : plainToHtml(value);
+  if (!looksLikeHtml(value)) return plainToHtml(value);
+  const html = sanitizeHtml(value);
+  if (/<(p|div|h1|h2|h3|ul|ol|table|blockquote)\b/i.test(html)) return html;
+  return html.replaceAll("\n", "<br>");
 }
 
 function safeStyle(style: string): string {

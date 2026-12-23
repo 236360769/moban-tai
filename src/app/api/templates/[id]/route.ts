@@ -1,4 +1,5 @@
 import { rejectCrossSite } from "@/lib/csrf";
+import { publicError } from "@/lib/errors";
 import { getTemplate, softDelete, updateTemplate } from "@/lib/store";
 import { syncTemplate } from "@/lib/sync";
 import type { TemplateInput } from "@/lib/types";
@@ -9,7 +10,7 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
   if (denied) return denied;
   const { id } = await context.params;
   const template = await getTemplate(id);
-  if (!template) return Response.json({ error: "模板不存在" }, { status: 404 });
+  if (!template || template.deletedAt) return Response.json({ error: "模板不存在" }, { status: 404 });
   const { listClauseUses, missingMandatory } = await import("@/lib/clauses");
   const { listFills } = await import("@/lib/fills");
   const [clauseUses, missingClauses, fills] = await Promise.all([
@@ -32,8 +33,7 @@ export async function PUT(request: Request, context: { params: Promise<{ id: str
     const sync = await syncTemplate(template.id, "save");
     return Response.json({ template, sync });
   } catch (error) {
-    const message = error instanceof Error ? error.message : "保存失败";
-    return Response.json({ error: message }, { status: 400 });
+    return Response.json({ error: publicError(error, "保存失败") }, { status: 400 });
   }
 }
 
@@ -48,7 +48,6 @@ export async function DELETE(request: Request, context: { params: Promise<{ id: 
     const sync = await syncTemplate(id, "delete");
     return Response.json({ ok: true, sync });
   } catch (error) {
-    const message = error instanceof Error ? error.message : "删除失败";
-    return Response.json({ error: message }, { status: 400 });
+    return Response.json({ error: publicError(error, "删除失败") }, { status: 400 });
   }
 }

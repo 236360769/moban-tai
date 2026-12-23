@@ -1,6 +1,6 @@
 import { rejectCrossSite } from "@/lib/csrf";
+import { publicError } from "@/lib/errors";
 import { importTemplateFile } from "@/lib/import-file";
-
 import { requireViewer } from "@/lib/viewer";
 
 export async function POST(request: Request) {
@@ -17,7 +17,6 @@ export async function POST(request: Request) {
     if (!draft.code) draft.code = `IMP-${Date.now().toString().slice(-6)}`;
     return Response.json({ draft });
   } catch (error) {
-    const message = error instanceof Error ? error.message : "导入失败";
-    return Response.json({ error: message }, { status: 400 });
+    return Response.json({ error: publicError(error, "导入失败") }, { status: 400 });
   }
 }

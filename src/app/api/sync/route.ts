@@ -1,6 +1,6 @@
 import { rejectCrossSite } from "@/lib/csrf";
+import { publicError } from "@/lib/errors";
 import { getSyncSettings, pullFromGitHub, recentSyncEvents, saveSyncSettings, syncAll, syncStatus } from "@/lib/sync";
-
 import { requireViewer } from "@/lib/viewer";
 
 export async function GET(request: Request) {
@@ -10,8 +10,7 @@ export async function GET(request: Request) {
     const [settings, events] = await Promise.all([getSyncSettings(), recentSyncEvents()]);
     return Response.json({ settings, events, ...syncStatus() });
   } catch (error) {
-    const message = error instanceof Error ? error.message : "同步状态读取失败";
-    return Response.json({ error: message }, { status: 500 });
+    return Response.json({ error: publicError(error, "同步状态读取失败") }, { status: 500 });
   }
 }
 
@@ -35,8 +34,7 @@ export async function PUT(request: Request) {
     });
     return Response.json({ settings });
   } catch (error) {
-    const message = error instanceof Error ? error.message : "同步设置保存失败";
-    return Response.json({ error: message }, { status: 400 });
+    return Response.json({ error: publicError(error, "同步设置保存失败") }, { status: 400 });
   }
 }
 
@@ -51,7 +49,6 @@ export async function POST(request: Request) {
     if (body.action === "push") return Response.json(await syncAll());
     return Response.json({ error: "未知同步动作" }, { status: 400 });
   } catch (error) {
-    const message = error instanceof Error ? error.message : "同步失败";
-    return Response.json({ error: message }, { status: 400 });
+    return Response.json({ error: publicError(error, "同步失败") }, { status: 400 });
   }
 }

@@ -1,4 +1,5 @@
 import { rejectCrossSite } from "@/lib/csrf";
+import { publicError } from "@/lib/errors";
 import { downloadName, templateMarkdown } from "@/lib/document";
 import { templateDocx } from "@/lib/export-docx";
 import { templatePdf } from "@/lib/export-pdf";
@@ -24,7 +25,7 @@ export async function POST(request: Request) {
     };
     const format = payload.format ?? "md";
     const input = payload.template;
-    if (!input?.name?.trim() || !input?.code?.trim()) {
+    if (typeof input?.name !== "string" || typeof input?.code !== "string" || !input.name.trim() || !input.code.trim()) {
       return Response.json({ error: "请先填写模板名称和编号，再导出" }, { status: 400 });
     }
     const sourceId = payload.sourceTemplateId?.trim() ?? "";
@@ -51,8 +52,7 @@ export async function POST(request: Request) {
     if (payload.filled && source) await recordFill(source, await viewerLabel(request), format);
     return file;
   } catch (error) {
-    const message = error instanceof Error ? error.message : "导出失败";
-    return Response.json({ error: message }, { status: 400 });
+    return Response.json({ error: publicError(error, "导出失败") }, { status: 400 });
   }
 }
 

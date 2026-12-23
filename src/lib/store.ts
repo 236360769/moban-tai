@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 import seed from "@/data/seed.json";
 import { sql } from "@/lib/db";
-import { looksLikeHtml, sanitizeHtml } from "@/lib/html";
-import { STATUSES, type RevisionRecord, type Section, type TemplateInput, type TemplateRecord } from "@/lib/types";
+import { bodyToHtml, looksLikeHtml } from "@/lib/html";
+import { CATEGORIES, SPECIALTIES, STAGES, STATUSES, type RevisionRecord, type Section, type TemplateInput, type TemplateRecord } from "@/lib/types";
 
 type Row = {
   id: string;
@@ -72,6 +72,7 @@ export async function ensureSeed(): Promise<void> {
     throw error;
   });
   await seedCache.templateSeed;
+  await repairDuplicateCodes();
 }
 
 async function seedIfEmpty(): Promise<void> {
@@ -180,30 +181,79 @@ function cleanSections(value: unknown): Section[] {
   return sections;
 }
 
+function requireText(value: unknown, label: string): string {
+  if (typeof value !== "string") throw new Error(`${label}格式不正确`);
+  return value;
+}
+
+function optionalText(value: unknown, label: string, max: number): string {
+  if (value == null || value === "") return "";
+  if (typeof value !== "string") throw new Error(`${label}格式不正确`);
+  return value.trim().slice(0, max);
+}
+
+function requireChoice(value: unknown, label: string, allowed: readonly string[], fallback: string): string {
+  if (value == null || value === "") return fallback;
+  if (typeof value !== "string") throw new Error(`${label}格式不正确`);
+  const next = value.trim() || fallback;
+  if (!allowed.includes(next)) throw new Error(`${label}不在可选范围内`);
+  return next;
+}
+
+async function repairDuplicateCodes(): Promise<void> {
+  const rows = await sql<{ id: string; code: string }>(
+    "select id, code from templates where deleted_at is null order by created_at, id",
+  );
+  const seen = new Set<string>();
+  for (const row of rows) {
+    if (!seen.has(row.code)) {
+      seen.add(row.code);
+      continue;
+    }
+    let suffix = 2;
+    let next = `${row.code}-重号${suffix}`.slice(0, 80);
+    while (seen.has(next) || rows.some((item) => item.code === next)) {
+      suffix += 1;
+      next = `${row.code}-重号${suffix}`.slice(0, 80);
+    }
+    await sql("update templates set code = $2, updated_at = now() where id = $1", [row.id, next]);
+    seen.add(next);
+  }
+}
+
+async function assertUniqueCode(code: string, exceptId?: string): Promise<void> {
+  const rows = await sql<{ id: string }>(
+    "select id from templates where deleted_at is null and code = $1 and id <> $2",
+    [code, exceptId ?? ""],
+  );
+  if (rows.length > 0) throw new Error("同一编号只能保留一份未删除的模板");
+}
+
 export function cleanTemplate(input: TemplateInput): TemplateInput {
-  const name = input.name.trim();
-  const code = input.code.trim();
+  const name = requireText(input.name, "模板名称").trim();
+  const code = requireText(input.code, "模板编号").trim();
   if (!name || name.length > 200) throw new Error("模板名称不能为空，且不超过 200 字");
   if (!code || code.length > 80) throw new Error("模板编号不能为空，且不超过 80 字");
   const rawBody = input.body ?? "";
+  if (typeof rawBody !== "string") throw new Error("正文格式不正确");
   if (rawBody.length > 200_000) throw new Error("正文过长");
-  const body = looksLikeHtml(rawBody) ? sanitizeHtml(rawBody) : rawBody;
+  const body = looksLikeHtml(rawBody) ? bodyToHtml(rawBody) : rawBody;
   const sections = cleanSections(input.sections);
   return {
     code,
     name,
-    category: input.category.trim() || "过程表单",
-    stage: input.stage.trim() || "通用",
-    specialty: input.specialty.trim() || "通用",
-    status: normalizeStatus(input.status),
-    version: (input.version ?? "").trim().slice(0, 80),
-    summary: (input.summary ?? "").trim().slice(0, 2000),
-    usageNotes: (input.usageNotes ?? "").trim().slice(0, 4000),
-    sourceNote: (input.sourceNote ?? "").trim().slice(0, 1000),
+    category: requireChoice(input.category, "类别", CATEGORIES, "过程表单"),
+    stage: requireChoice(input.stage, "阶段", STAGES, "通用"),
+    specialty: requireChoice(input.specialty, "专业", SPECIALTIES, "通用"),
+    status: normalizeStatus(input.status == null ? "" : requireText(input.status, "状态")),
+    version: optionalText(input.version, "版本", 80),
+    summary: optionalText(input.summary, "摘要", 2000),
+    usageNotes: optionalText(input.usageNotes, "使用说明", 4000),
+    sourceNote: optionalText(input.sourceNote, "来源说明", 1000),
     sections,
     body,
-    checkedSource: (input.checkedSource ?? "").trim().slice(0, 300),
-    confirmedBy: (input.confirmedBy ?? "").trim().slice(0, 80),
+    checkedSource: optionalText(input.checkedSource, "对照原件", 300),
+    confirmedBy: optionalText(input.confirmedBy, "确认人", 80),
     clauseIds: Array.isArray(input.clauseIds) ? input.clauseIds.filter((id) => typeof id === "string").slice(0, 40) : undefined,
     refreshedClauseIds: Array.isArray(input.refreshedClauseIds)
       ? input.refreshedClauseIds.filter((id) => typeof id === "string").slice(0, 40)
@@ -249,6 +299,7 @@ function contentChanged(current: TemplateRecord, data: TemplateInput): boolean {
 export async function createTemplate(input: TemplateInput): Promise<TemplateRecord> {
   await ensureSeed();
   const data = cleanTemplate(input);
+  await assertUniqueCode(data.code);
   const confirm = pendingConfirmation(data);
   const id = randomUUID();
   await sql(
@@ -285,6 +336,7 @@ export async function updateTemplate(id: string, input: TemplateInput, note: str
   const current = await getTemplate(id);
   if (!current || current.deletedAt) throw new Error("模板不存在");
   const data = cleanTemplate(input);
+  await assertUniqueCode(data.code, id);
   let changed = contentChanged(current, data);
   if (!changed && data.clauseIds) {
     const { listClauseUses } = await import("@/lib/clauses");
@@ -322,6 +374,13 @@ export async function updateTemplate(id: string, input: TemplateInput, note: str
       note.slice(0, 200),
     ],
   );
+  const stale = await sql<{ id: string }>(
+    "select id from template_revisions where template_id = $1 order by created_at desc offset 30",
+    [id],
+  );
+  for (const row of stale) {
+    await sql("delete from template_revisions where id = $1", [row.id]);
+  }
   await sql(
     `update templates set
       code=$2, name=$3, category=$4, stage=$5, specialty=$6, status=$7, version=$8,
@@ -360,9 +419,21 @@ export async function softDelete(id: string): Promise<void> {
   await sql("update templates set deleted_at=now(), updated_at=now() where id=$1", [id]);
 }
 
+export async function purgeTemplate(id: string): Promise<void> {
+  const current = await getTemplate(id);
+  if (!current || !current.deletedAt) throw new Error("只能彻底删除回收站里的模板");
+  await sql("delete from template_clauses where template_id = $1", [id]);
+  await sql("delete from fill_records where template_id = $1", [id]);
+  await sql("delete from template_revisions where template_id = $1", [id]);
+  await sql("delete from templates where id = $1 and deleted_at is not null", [id]);
+  const { purgeUnusedImages } = await import("@/lib/images");
+  await purgeUnusedImages();
+}
+
 export async function restoreTemplate(id: string): Promise<TemplateRecord> {
   const current = await getTemplate(id);
   if (!current || !current.deletedAt) throw new Error("回收站中没有这份模板");
+  await assertUniqueCode(current.code, id);
   await sql("update templates set deleted_at=null, updated_at=now() where id=$1", [id]);
   if (current.status === "现行") {
     const rivals = await sql<{ id: string }>(
@@ -384,9 +455,15 @@ export async function restoreTemplate(id: string): Promise<TemplateRecord> {
 export async function duplicateTemplate(id: string): Promise<TemplateRecord> {
   const current = await getTemplate(id);
   if (!current || current.deletedAt) throw new Error("模板不存在");
+  let code = `${current.code}-副本`.slice(0, 80);
+  for (let index = 2; index < 50; index += 1) {
+    const taken = await sql<{ id: string }>("select id from templates where deleted_at is null and code = $1", [code]);
+    if (taken.length === 0) break;
+    code = `${current.code}-副本${index}`.slice(0, 80);
+  }
   return createTemplate({
     ...current,
-    code: `${current.code}-副本`.slice(0, 80),
+    code,
     name: `${current.name}（副本）`.slice(0, 200),
     status: "待核",
     sourceNote: `复制自 ${current.code} ${current.name}`,

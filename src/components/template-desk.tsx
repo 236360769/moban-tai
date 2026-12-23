@@ -193,6 +193,9 @@ export function TemplateDesk() {
   const [mobileDetail, setMobileDetail] = useState(false);
   const [syncNote, setSyncNote] = useState("");
   const [tokenConfigured, setTokenConfigured] = useState(false);
+  const [pendingPurge, setPendingPurge] = useState<TemplateRecord | null>(null);
+  const [versionNote, setVersionNote] = useState("");
+  const [releaseUrl, setReleaseUrl] = useState("https://github.com/236360769/moban-tai/releases");
   const [syncSettings, setSyncSettings] = useState({
     githubOwner: "236360769",
     githubRepo: "agent-skills",
@@ -238,12 +241,18 @@ export function TemplateDesk() {
         setSyncSettings(result.settings);
       })
       .catch(() => setSyncNote("同步状态暂时读不到。模板仍可在本台保存。"));
+    void api<{ note: string; newer: boolean; releaseUrl: string }>("/api/version")
+      .then((result) => {
+        setReleaseUrl(result.releaseUrl);
+        if (result.newer) setVersionNote(result.note);
+      })
+      .catch(() => undefined);
     // The sync status arrives after mount, same as the initial library load.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
-    if (!selectedId || editing) return;
+    if (!selectedId || editing || !templates.some((item) => item.id === selectedId)) return;
     void fetch(`/api/templates/${selectedId}`)
       .then(async (response) => {
         const data = (await response.json()) as { clauseUses?: ClauseUse[]; missingClauses?: ClauseRecord[]; fills?: FillRecord[] };
@@ -369,6 +378,46 @@ export function TemplateDesk() {
     }
   }
 
+  async function purge(item: TemplateRecord) {
+    try {
+      await api(`/api/templates/${item.id}/purge`, { method: "POST", body: "{}" });
+      toast.success("已从回收站彻底删除");
+      setPendingPurge(null);
+      setMobileDetail(false);
+      await reload(null);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "彻底删除失败");
+    }
+  }
+
+  async function downloadBackup() {
+    const response = await fetch("/api/backup");
+    if (!response.ok) {
+      const data = (await response.json().catch(() => ({}))) as { error?: string };
+      throw new Error(data.error || "备份导出失败");
+    }
+    const blob = await response.blob();
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "模板台整库备份.json";
+    link.click();
+    URL.revokeObjectURL(url);
+  }
+
+  async function restoreBackupFile(file: File) {
+    const raw = await file.text();
+    const response = await fetch("/api/backup", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: raw,
+    });
+    const data = (await response.json()) as { error?: string; templates?: number };
+    if (!response.ok) throw new Error(data.error || "备份恢复失败");
+    toast.success(`已从备份恢复 ${data.templates ?? 0} 份模板`);
+    await reload(null);
+  }
+
   async function restore(item: TemplateRecord) {
     try {
       await api(`/api/templates/${item.id}/restore`, { method: "POST", body: "{}" });
@@ -488,6 +537,14 @@ export function TemplateDesk() {
           <p className="hidden text-sm text-muted-foreground md:block">待核模板先对照原件，再拿去套用。</p>
         </div>
       </header>
+      {versionNote ? (
+        <p className="border-b bg-amber-50 px-4 py-2 text-sm text-amber-950 md:px-6">
+          {versionNote}{" "}
+          <a className="underline" href={releaseUrl} target="_blank" rel="noreferrer">
+            打开发布页
+          </a>
+        </p>
+      ) : null}
 
       <div className={`min-h-0 flex-1 ${!editing && (clauseOpen || syncOpen) ? "overflow-auto" : "overflow-hidden"}`}>
       {syncOpen ? (
@@ -543,6 +600,48 @@ export function TemplateDesk() {
               >
                 从知识库同步目录拉取
               </Button>
+            </div>
+            <div className="mt-4 border-t pt-4">
+              <h3 className="font-medium">整库备份</h3>
+              <p className="mt-1 text-sm text-muted-foreground">
+                本机知识库不能从已发布软件直接写回。可以把整库导出成备份文件，需要时再恢复。备份含模板、条款、图片和修订。
+              </p>
+              <div className="mt-3 flex flex-wrap gap-2">
+                <Button
+                  variant="outline"
+                  onClick={() => {
+                    void downloadBackup()
+                      .then(() => toast.success("整库备份已开始下载"))
+                      .catch((err: unknown) => toast.error(err instanceof Error ? err.message : "备份导出失败"));
+                  }}
+                >
+                  导出整库备份
+                </Button>
+                <label className="inline-flex">
+                  <input
+                    className="sr-only"
+                    type="file"
+                    accept="application/json,.json"
+                    onChange={(event) => {
+                      const file = event.target.files?.[0];
+                      event.target.value = "";
+                      if (!file) return;
+                      void restoreBackupFile(file).catch((err: unknown) => toast.error(err instanceof Error ? err.message : "备份恢复失败"));
+                    }}
+                  />
+                  <span className="inline-flex h-9 cursor-pointer items-center rounded-md border px-3 text-sm">从备份恢复</span>
+                </label>
+                <Button
+                  variant="outline"
+                  onClick={() => {
+                    void api<{ removed: number }>("/api/images", { method: "DELETE" })
+                      .then((result) => toast.success(result.removed ? `已清理 ${result.removed} 张未使用图片` : "没有未使用的图片"))
+                      .catch((err: unknown) => toast.error(err instanceof Error ? err.message : "清理图片失败"));
+                  }}
+                >
+                  清理未使用图片
+                </Button>
+              </div>
             </div>
           </div>
         </div>
@@ -634,10 +733,16 @@ export function TemplateDesk() {
                 </div>
                 <div className="flex shrink-0 flex-wrap gap-2 md:flex-nowrap">
                   {view === "trash" ? (
-                    <Button onClick={() => void restore(selected)}>
-                      <ArchiveRestore />
-                      恢复
-                    </Button>
+                    <>
+                      <Button onClick={() => void restore(selected)}>
+                        <ArchiveRestore />
+                        恢复
+                      </Button>
+                      <Button variant="outline" onClick={() => setPendingPurge(selected)}>
+                        <Trash2 />
+                        彻底删除
+                      </Button>
+                    </>
                   ) : (
                     <>
                       <Button onClick={() => startEdit(selected)}>
@@ -706,12 +811,12 @@ export function TemplateDesk() {
                   {selected.confirmedAt ? `。确认时间：${new Date(selected.confirmedAt).toLocaleString("zh-CN", { timeZone: "Asia/Shanghai" })}` : ""}
                 </p>
               )}
-              {clauseUses.some((item) => item.stale) ? (
+              {view !== "trash" && clauseUses.some((item) => item.stale) ? (
                 <p className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-950">
                   条款库里有更新：{clauseUses.filter((item) => item.stale).map((item) => item.title).join("、")}。打开修改后可换成新条款。
                 </p>
               ) : null}
-              {missingClauses.length > 0 ? (
+              {view !== "trash" && missingClauses.length > 0 ? (
                 <p className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-950">
                   还没有插入必用条款：{missingClauses.map((item) => item.title).join("、")}。
                 </p>
@@ -750,6 +855,7 @@ export function TemplateDesk() {
                   }}
                 />
               ) : null}
+              {view !== "trash" ? (
               <div className="rounded-xl border p-4">
                 <h3 className="font-medium">填写记录</h3>
                 {fills.length === 0 ? <p className="mt-2 text-sm text-muted-foreground">还没有填写记录。填写一份并导出 Word 或 PDF 后，会记下模板版本、填写人和时间。</p> : null}
@@ -768,6 +874,7 @@ export function TemplateDesk() {
                   ))}
                 </ul>
               </div>
+              ) : null}
               {showRevisions && view === "library" ? (
                 <div className="rounded-xl border bg-muted/30 p-4">
                   <div className="mb-2 flex items-center justify-between">
@@ -802,7 +909,7 @@ export function TemplateDesk() {
             <div className="flex h-full min-h-64 flex-col items-start justify-center gap-3">
               <h2 className="text-lg font-medium">还没有打开模板</h2>
               {view === "trash" ? (
-                <p className="text-sm text-muted-foreground">从左侧选一份已删除的模板，可以恢复。</p>
+                <p className="text-sm text-muted-foreground">从左侧选一份已删除的模板，可以恢复或彻底删除。</p>
               ) : (
                 <>
                   <p className="text-sm text-muted-foreground">从左侧选一份，或新增一份空白模板。</p>
@@ -831,6 +938,21 @@ export function TemplateDesk() {
           <AlertDialogFooter>
             <AlertDialogCancel>取消</AlertDialogCancel>
             <AlertDialogAction onClick={() => void confirmDelete()}>移入回收站</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog open={Boolean(pendingPurge)} onOpenChange={(open) => !open && setPendingPurge(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>彻底删除这份模板？</AlertDialogTitle>
+            <AlertDialogDescription>
+              「{pendingPurge?.name}」会从回收站去掉，修订和填写记录一并删除，之后不能恢复。
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>取消</AlertDialogCancel>
+            <AlertDialogAction onClick={() => pendingPurge && void purge(pendingPurge)}>彻底删除</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>

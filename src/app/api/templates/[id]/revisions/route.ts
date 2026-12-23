@@ -1,13 +1,15 @@
 import { rejectCrossSite } from "@/lib/csrf";
-import { listRevisions, restoreRevision } from "@/lib/store";
+import { publicError } from "@/lib/errors";
+import { getTemplate, listRevisions, restoreRevision } from "@/lib/store";
 import { syncTemplate } from "@/lib/sync";
-
 import { requireViewer } from "@/lib/viewer";
 
 export async function GET(request: Request, context: { params: Promise<{ id: string }> }) {
   const denied = await requireViewer(request);
   if (denied) return denied;
   const { id } = await context.params;
+  const template = await getTemplate(id);
+  if (!template || template.deletedAt) return Response.json({ error: "模板不存在" }, { status: 404 });
   const revisions = await listRevisions(id);
   return Response.json({ revisions });
 }
@@ -25,7 +27,6 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     const sync = await syncTemplate(template.id, "save");
     return Response.json({ template, sync });
   } catch (error) {
-    const message = error instanceof Error ? error.message : "恢复失败";
-    return Response.json({ error: message }, { status: 400 });
+    return Response.json({ error: publicError(error, "恢复失败") }, { status: 400 });
   }
 }

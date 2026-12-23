@@ -1,4 +1,5 @@
 import { rejectCrossSite } from "@/lib/csrf";
+import { publicError } from "@/lib/errors";
 import { createTemplate, listTemplates } from "@/lib/store";
 import { syncTemplate } from "@/lib/sync";
 import type { TemplateInput } from "@/lib/types";
@@ -12,8 +13,7 @@ export async function GET(request: Request) {
     const templates = await listTemplates(trash);
     return Response.json({ templates });
   } catch (error) {
-    const message = error instanceof Error ? error.message : "读取失败";
-    return Response.json({ error: message }, { status: 500 });
+    return Response.json({ error: publicError(error, "读取失败") }, { status: 500 });
   }
 }
 
@@ -28,7 +28,6 @@ export async function POST(request: Request) {
     const sync = await syncTemplate(template.id, "save");
     return Response.json({ template, sync }, { status: 201 });
   } catch (error) {
-    const message = error instanceof Error ? error.message : "新建失败";
-    return Response.json({ error: message }, { status: 400 });
+    return Response.json({ error: publicError(error, "新建失败") }, { status: 400 });
   }
 }

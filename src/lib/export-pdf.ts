@@ -34,8 +34,7 @@ function writeSection(doc: PDFKit.PDFDocument, section: Section) {
   }
   if (section.type === "table") {
     doc.fontSize(12).text(section.title);
-    doc.fontSize(10).text(section.columns.join("    "));
-    for (const row of section.rows) doc.text(section.columns.map((_, index) => row[index] ?? "").join("    "));
+    writeTable(doc, [section.columns, ...section.rows.map((row) => section.columns.map((_, index) => row[index] ?? ""))]);
     return;
   }
   if (section.type === "checklist") {
@@ -94,9 +93,8 @@ export async function templatePdf(template: TemplateRecord): Promise<Buffer> {
     } else if (block.type === "quote") {
       doc.fontSize(11).fillColor("#333333").text(block.runs.map((run) => run.text).join(""), { indent: 16 });
     } else if (block.type === "table") {
-      doc.fontSize(10);
+      writeTable(doc, block.rows.map((row) => row.map((cell) => cell.text)));
       for (const row of block.rows) {
-        doc.text(row.map((cell) => cell.text).join("    "));
         for (const cell of row) {
           for (const image of cell.images) await writeImage(doc, image.src, image.alt, image.width);
         }
@@ -111,6 +109,31 @@ export async function templatePdf(template: TemplateRecord): Promise<Buffer> {
   }
   doc.end();
   return done;
+}
+
+function writeTable(doc: PDFKit.PDFDocument, rows: string[][]) {
+  if (rows.length === 0) return;
+  const columns = Math.max(...rows.map((row) => row.length), 1);
+  const left = doc.page.margins.left;
+  const width = doc.page.width - doc.page.margins.left - doc.page.margins.right;
+  const colWidth = width / columns;
+  const pad = 4;
+  doc.fontSize(9);
+  for (let rowIndex = 0; rowIndex < rows.length; rowIndex += 1) {
+    const cells = Array.from({ length: columns }, (_, index) => rows[rowIndex]?.[index] ?? "");
+    const heights = cells.map((cell) => doc.heightOfString(cell || " ", { width: colWidth - pad * 2 }));
+    const rowHeight = Math.max(18, ...heights) + pad * 2;
+    if (doc.y + rowHeight > doc.page.height - doc.page.margins.bottom) doc.addPage();
+    const top = doc.y;
+    cells.forEach((cell, index) => {
+      const x = left + index * colWidth;
+      doc.rect(x, top, colWidth, rowHeight).stroke("#444444");
+      doc.fillColor("#000000").text(cell, x + pad, top + pad, { width: colWidth - pad * 2 });
+    });
+    doc.y = top + rowHeight;
+    doc.x = left;
+  }
+  doc.moveDown(0.4);
 }
 
 async function writeImage(doc: PDFKit.PDFDocument, src: string, alt: string, widthHint?: number) {

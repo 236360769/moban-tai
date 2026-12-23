@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { sql } from "@/lib/db";
 import { templateMarkdown } from "@/lib/document";
 import { getTemplate, listTemplates } from "@/lib/store";
-import type { Section, TemplateInput, TemplateRecord } from "@/lib/types";
+import { CATEGORIES, SPECIALTIES, STAGES, type Section, type TemplateInput, type TemplateRecord } from "@/lib/types";
 import { bodyToHtml } from "@/lib/html";
 
 export type SyncSettings = {
@@ -263,51 +263,67 @@ export async function pullFromGitHub(): Promise<SyncResult & { imported: number 
   if (!response.ok) throw new Error(`读取同步目录失败（${response.status}）`);
   const files = (await response.json()) as Array<{ name: string; path: string; type: string }>;
   let imported = 0;
+  let failed = 0;
   const { createTemplate, updateTemplate } = await import("@/lib/store");
   for (const file of files) {
     if (file.type !== "file" || !file.name.endsWith(".md") || file.name === "README.md") continue;
-    const remote = await readRemote(settings, file.path);
-    if (!remote) continue;
-    const front = parseFront(remote.content);
-    const sectionsMatch = /```json moban-sections\n([\s\S]*?)```/.exec(remote.content);
-    let sections: Section[] = [];
-    if (sectionsMatch) {
-      try {
-        sections = JSON.parse(sectionsMatch[1]) as Section[];
-      } catch {
-        sections = [];
+    try {
+      const remote = await readRemote(settings, file.path);
+      if (!remote) continue;
+      const front = parseFront(remote.content);
+      const sectionsMatch = /```json moban-sections\n([\s\S]*?)```/.exec(remote.content);
+      let sections: Section[] = [];
+      if (sectionsMatch) {
+        try {
+          sections = JSON.parse(sectionsMatch[1]) as Section[];
+        } catch {
+          sections = [];
+        }
       }
-    }
-    const htmlMatch = /```html moban-body\n([\s\S]*?)```/.exec(remote.content);
-    const bodyMatch = /## 正文\n\n([\s\S]*?)\n```(?:html moban-body|json moban-sections)/.exec(remote.content);
-    const bodyText = (htmlMatch?.[1] ?? bodyMatch?.[1] ?? "").trim();
-    const input: TemplateInput = {
-      code: front.code || file.name.replace(/\.md$/, ""),
-      name: front.name || front.code || "未命名模板",
-      category: front.category || "过程表单",
-      stage: front.stage || "通用",
-      specialty: front.specialty || "通用",
-      status: front.status || "待核",
-      version: front.version || "",
-      summary: "",
-      usageNotes: "",
-      sourceNote: `从知识库同步目录拉取：${file.path}`,
-      sections,
-      body: bodyToHtml(bodyText === "（暂无正文）" ? "" : bodyText),
-    };
-    const existing = front.moban_id ? await getTemplate(front.moban_id) : null;
-    if (existing && !existing.deletedAt) {
-      if (new Date(front.updated_at || 0).getTime() > new Date(existing.updatedAt).getTime()) {
-        await updateTemplate(existing.id, { ...input, summary: existing.summary, usageNotes: existing.usageNotes }, "从知识库同步目录拉取");
+      const htmlMatch = /```html moban-body\n([\s\S]*?)```/.exec(remote.content);
+      const bodyMatch = /## 正文\n\n([\s\S]*?)\n```(?:html moban-body|json moban-sections)/.exec(remote.content);
+      const bodyText = (htmlMatch?.[1] ?? bodyMatch?.[1] ?? "").trim();
+      const remoteStatus = front.status === "历史" ? "历史" : "待核";
+      const input: TemplateInput = {
+        code: front.code || file.name.replace(/\.md$/, ""),
+        name: front.name || front.code || "未命名模板",
+        category: (CATEGORIES as readonly string[]).includes(front.category ?? "") ? front.category : "过程表单",
+        stage: (STAGES as readonly string[]).includes(front.stage ?? "") ? front.stage : "通用",
+        specialty: (SPECIALTIES as readonly string[]).includes(front.specialty ?? "") ? front.specialty : "通用",
+        status: remoteStatus,
+        version: front.version || "",
+        summary: "",
+        usageNotes: "",
+        sourceNote: `从知识库同步目录拉取：${file.path}`,
+        sections,
+        body: bodyToHtml(bodyText === "（暂无正文）" ? "" : bodyText),
+      };
+      const existing = front.moban_id ? await getTemplate(front.moban_id) : null;
+      if (existing && !existing.deletedAt) {
+        if (new Date(front.updated_at || 0).getTime() > new Date(existing.updatedAt).getTime()) {
+          await updateTemplate(
+            existing.id,
+            { ...input, status: existing.status === "现行" || existing.status === "待确认" ? existing.status : remoteStatus, summary: existing.summary, usageNotes: existing.usageNotes },
+            "从知识库同步目录拉取",
+          );
+          imported += 1;
+        }
+      } else if (!existing) {
+        const created = await createTemplate(input);
+        await sql("update templates set sync_path = $2 where id = $1", [created.id, file.path]);
         imported += 1;
       }
-    } else if (!existing) {
-      const created = await createTemplate(input);
-      await sql("update templates set sync_path = $2 where id = $1", [created.id, file.path]);
-      imported += 1;
+    } catch (error) {
+      failed += 1;
+      const message = error instanceof Error ? error.message : "这份文件没有拉取成功";
+      await record(null, "pull", "error", `${file.name}：${message}`);
     }
   }
-  const message = imported ? `已从知识库同步目录更新 ${imported} 份` : "知识库同步目录没有比模板台更新的内容";
-  await record(null, "pull", "ok", message);
-  return { ok: true, waitingForToken: false, imported, message };
+  const message = failed
+    ? `已更新 ${imported} 份，另有 ${failed} 份没有拉取成功`
+    : imported
+      ? `已从知识库同步目录更新 ${imported} 份`
+      : "知识库同步目录没有比模板台更新的内容";
+  await record(null, "pull", failed ? "error" : "ok", message);
+  return { ok: failed === 0, waitingForToken: false, imported, message };
 }

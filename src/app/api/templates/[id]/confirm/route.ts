@@ -1,4 +1,5 @@
 import { rejectCrossSite } from "@/lib/csrf";
+import { publicError } from "@/lib/errors";
 import { confirmTemplate } from "@/lib/store";
 import { syncTemplate } from "@/lib/sync";
 import { requireViewer, viewerLabel } from "@/lib/viewer";
@@ -15,7 +16,6 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     for (const demotedId of result.demotedIds) await syncTemplate(demotedId, "save");
     return Response.json({ template: result.template, demotedIds: result.demotedIds, sync });
   } catch (error) {
-    const message = error instanceof Error ? error.message : "确认失败";
-    return Response.json({ error: message }, { status: 400 });
+    return Response.json({ error: publicError(error, "确认失败") }, { status: 400 });
   }
 }

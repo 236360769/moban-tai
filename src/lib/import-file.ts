@@ -1,7 +1,7 @@
 import { inflateRawSync } from "node:zlib";
 import mammoth from "mammoth";
 import { bodyToHtml, escapeHtml, sanitizeHtml } from "@/lib/html";
-import type { Section, TemplateInput } from "@/lib/types";
+import { CATEGORIES, SPECIALTIES, STAGES, type Section, type TemplateInput } from "@/lib/types";
 
 const MAX_BYTES = 8_000_000;
 const MAX_INFLATED_MEMBER = 12_000_000;
@@ -12,12 +12,25 @@ export async function importTemplateFile(filename: string, bytes: Buffer): Promi
   const lower = filename.toLowerCase();
   const base = filename.replace(/\.[^.]+$/, "").slice(0, 200) || "导入模板";
   if (lower.endsWith(".md") || lower.endsWith(".markdown") || lower.endsWith(".txt")) {
-    return fromMarkdown(base, bytes.toString("utf8"));
+    return normalizeDraft(fromMarkdown(base, bytes.toString("utf8")));
   }
-  if (lower.endsWith(".docx")) return fromDocx(base, bytes);
-  if (lower.endsWith(".xlsx")) return fromXlsx(base, bytes);
+  if (lower.endsWith(".docx")) return normalizeDraft(await fromDocx(base, bytes));
+  if (lower.endsWith(".xlsx")) return normalizeDraft(fromXlsx(base, bytes));
   if (lower.endsWith(".xls")) throw new Error("请先把 Excel 另存为 .xlsx 再导入");
   throw new Error("只支持导入 Word（.docx）、Markdown 和 Excel（.xlsx）");
+}
+
+function pickAllowed(value: string, allowed: readonly string[], fallback: string): string {
+  return allowed.includes(value) ? value : fallback;
+}
+
+function normalizeDraft(draft: TemplateInput): TemplateInput {
+  return {
+    ...draft,
+    category: pickAllowed(draft.category, CATEGORIES, "过程表单"),
+    stage: pickAllowed(draft.stage, STAGES, "通用"),
+    specialty: pickAllowed(draft.specialty, SPECIALTIES, "通用"),
+  };
 }
 
 function blankDraft(name: string, sourceNote: string): TemplateInput {
@@ -119,6 +132,7 @@ function splitMarkdown(markdown: string): { sections: Section[]; body: string } 
 }
 
 async function fromDocx(name: string, bytes: Buffer): Promise<TemplateInput> {
+  unzip(bytes);
   const result = await mammoth.convertToHtml({ buffer: bytes });
   const html = sanitizeHtml(result.value || "");
   const draft = blankDraft(name, "从 Word 导入");
@@ -245,11 +259,11 @@ function unzip(bytes: Buffer): Map<string, Buffer> {
   let totalInflated = 0;
   let offset = bytes.length - 22;
   while (offset >= 0 && bytes.readUInt32LE(offset) !== 0x06054b50) offset -= 1;
-  if (offset < 0) throw new Error("Excel 文件无法读取");
+  if (offset < 0) throw new Error("文件无法读取");
   const count = bytes.readUInt16LE(offset + 10);
   let cursor = bytes.readUInt32LE(offset + 16);
   for (let index = 0; index < count; index += 1) {
-    if (bytes.readUInt32LE(cursor) !== 0x02014b50) throw new Error("Excel 文件无法读取");
+    if (bytes.readUInt32LE(cursor) !== 0x02014b50) throw new Error("文件无法读取");
     const method = bytes.readUInt16LE(cursor + 10);
     const compressed = bytes.readUInt32LE(cursor + 20);
     const uncompressed = bytes.readUInt32LE(cursor + 24);
@@ -263,12 +277,12 @@ function unzip(bytes: Buffer): Map<string, Buffer> {
     const start = localOffset + 30 + localNameLength + localExtra;
     const data = bytes.subarray(start, start + compressed);
     if (uncompressed > MAX_INFLATED_MEMBER || totalInflated + uncompressed > MAX_INFLATED_TOTAL) {
-      throw new Error("Excel 文件解开后过大");
+      throw new Error("文件解开后过大");
     }
     const inflated = method === 0 ? Buffer.from(data) : inflateRawSync(data, { maxOutputLength: MAX_INFLATED_MEMBER });
-    if (inflated.length > MAX_INFLATED_MEMBER) throw new Error("Excel 文件解开后过大");
+    if (inflated.length > MAX_INFLATED_MEMBER) throw new Error("文件解开后过大");
     totalInflated += inflated.length;
-    if (totalInflated > MAX_INFLATED_TOTAL) throw new Error("Excel 文件解开后过大");
+    if (totalInflated > MAX_INFLATED_TOTAL) throw new Error("文件解开后过大");
     files.set(name, inflated);
     cursor += 46 + nameLength + extraLength + commentLength;
   }

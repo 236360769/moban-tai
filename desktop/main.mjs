@@ -1,4 +1,5 @@
-import { app, BrowserWindow, dialog, shell } from "electron";
+import { app, BrowserWindow, dialog, session, shell } from "electron";
+import { randomBytes } from "node:crypto";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
@@ -7,13 +8,28 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
+const desktopToken = randomBytes(32).toString("hex");
 
 let serverProcess = null;
 let mainWindow = null;
+let serverPort = 0;
 
 function appRoot() {
   if (app.isPackaged) return path.join(process.resourcesPath, "app");
   return path.join(here, "..", ".next", "standalone");
+}
+
+function localOrigin() {
+  return `http://127.0.0.1:${serverPort}`;
+}
+
+function isLocalUrl(url) {
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === "http:" && parsed.hostname === "127.0.0.1" && parsed.port === String(serverPort);
+  } catch {
+    return false;
+  }
 }
 
 function freePort() {
@@ -32,11 +48,14 @@ function waitForServer(port, timeoutMs) {
   const started = Date.now();
   return new Promise((resolve, reject) => {
     const tick = () => {
-      const request = http.get({ host: "127.0.0.1", port, path: "/" }, (response) => {
-        response.resume();
-        if (response.statusCode && response.statusCode < 500) resolve();
-        else retry();
-      });
+      const request = http.get(
+        { host: "127.0.0.1", port, path: "/", headers: { "X-Moban-Desktop": desktopToken } },
+        (response) => {
+          response.resume();
+          if (response.statusCode && response.statusCode < 500) resolve();
+          else retry();
+        },
+      );
       request.on("error", retry);
     };
     const retry = () => {
@@ -65,6 +84,7 @@ async function startServer() {
       HOSTNAME: "127.0.0.1",
       PORT: String(port),
       MOBAN_DESKTOP: "1",
+      MOBAN_DESKTOP_TOKEN: desktopToken,
       MOBAN_APP_ROOT: root,
       MOBAN_DATA_DIR: dataDir,
     },
@@ -87,6 +107,11 @@ async function startServer() {
 }
 
 function createWindow(port) {
+  serverPort = port;
+  session.defaultSession.webRequest.onBeforeSendHeaders({ urls: [`${localOrigin()}/*`] }, (details, callback) => {
+    details.requestHeaders["X-Moban-Desktop"] = desktopToken;
+    callback({ requestHeaders: details.requestHeaders });
+  });
   mainWindow = new BrowserWindow({
     width: 1280,
     height: 840,
@@ -101,11 +126,14 @@ function createWindow(port) {
     },
   });
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    if (url.startsWith("http://127.0.0.1:") || url.startsWith("blob:") || url.startsWith("data:")) {
+    if (isLocalUrl(url) || url.startsWith("blob:") || url.startsWith("data:")) {
       return { action: "allow" };
     }
     void shell.openExternal(url);
     return { action: "deny" };
+  });
+  mainWindow.webContents.on("will-navigate", (event, url) => {
+    if (!isLocalUrl(url)) event.preventDefault();
   });
   mainWindow.webContents.on("will-download", (_event, item) => {
     item.setSaveDialogOptions({
@@ -113,7 +141,7 @@ function createWindow(port) {
       defaultPath: path.join(app.getPath("downloads"), item.getFilename()),
     });
   });
-  void mainWindow.loadURL(`http://127.0.0.1:${port}/`);
+  void mainWindow.loadURL(`${localOrigin()}/`);
   mainWindow.on("closed", () => {
     mainWindow = null;
   });

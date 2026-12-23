@@ -1,6 +1,6 @@
 import { rejectCrossSite } from "@/lib/csrf";
 import { deleteClause, updateClause } from "@/lib/clauses";
-
+import { publicError } from "@/lib/errors";
 import { requireViewer } from "@/lib/viewer";
 
 export async function PUT(request: Request, context: { params: Promise<{ id: string }> }) {
@@ -13,8 +13,7 @@ export async function PUT(request: Request, context: { params: Promise<{ id: str
     const clause = await updateClause(id, await request.json());
     return Response.json({ clause });
   } catch (error) {
-    const message = error instanceof Error ? error.message : "条款保存失败";
-    return Response.json({ error: message }, { status: 400 });
+    return Response.json({ error: publicError(error, "条款保存失败") }, { status: 400 });
   }
 }
 
@@ -28,7 +27,6 @@ export async function DELETE(request: Request, context: { params: Promise<{ id: 
     await deleteClause(id);
     return Response.json({ ok: true });
   } catch (error) {
-    const message = error instanceof Error ? error.message : "条款删除失败";
-    return Response.json({ error: message }, { status: 400 });
+    return Response.json({ error: publicError(error, "条款删除失败") }, { status: 400 });
   }
 }

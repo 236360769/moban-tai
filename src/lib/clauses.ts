@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
+import clauseSeed from "@/data/clauses.json";
 import { sql } from "@/lib/db";
 import { escapeHtml } from "@/lib/html";
-import type { ClauseRecord, ClauseUse } from "@/lib/types";
+import { SPECIALTIES, type ClauseRecord, type ClauseUse } from "@/lib/types";
 
 type ClauseRow = {
   id: string;
@@ -39,12 +40,25 @@ export function clauseHtml(clause: Pick<ClauseRecord, "title" | "body">): string
   return `<h2>${escapeHtml(clause.title)}</h2>${paragraphs || "<p></p>"}`;
 }
 
+async function seedClauses(): Promise<void> {
+  const rows = await sql<{ count: string | number }>("select count(*)::int as count from clauses");
+  if (Number(rows[0]?.count ?? 0) > 0) return;
+  for (const item of clauseSeed) {
+    await sql(
+      "insert into clauses (id, code, title, body, specialty, mandatory) values ($1,$2,$3,$4,$5,$6)",
+      [randomUUID(), item.code, item.title, item.body, item.specialty, item.mandatory],
+    );
+  }
+}
+
 export async function listClauses(): Promise<ClauseRecord[]> {
+  await seedClauses();
   const rows = await sql<ClauseRow>("select id, code, title, body, specialty, mandatory, updated_at from clauses order by specialty, title");
   return rows.map(mapClause);
 }
 
 export async function getClause(id: string): Promise<ClauseRecord | null> {
+  await seedClauses();
   const rows = await sql<ClauseRow>("select id, code, title, body, specialty, mandatory, updated_at from clauses where id = $1", [id]);
   return rows[0] ? mapClause(rows[0]) : null;
 }
@@ -56,11 +70,13 @@ function cleanClause(input: { code?: string; title?: string; body?: string; spec
   if (!code || code.length > 40) throw new Error("条款编号不能为空，且不超过 40 字");
   if (!title || title.length > 80) throw new Error("条款名称不能为空，且不超过 80 字");
   if (!body || body.length > 8000) throw new Error("条款内容不能为空，且不超过 8000 字");
+  const specialty = (input.specialty ?? "").trim() || "通用";
+  if (!(SPECIALTIES as readonly string[]).includes(specialty)) throw new Error("条款专业不在可选范围内");
   return {
     code,
     title,
     body,
-    specialty: (input.specialty ?? "").trim() || "通用",
+    specialty,
     mandatory: Boolean(input.mandatory),
   };
 }
