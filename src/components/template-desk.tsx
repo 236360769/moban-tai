@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { ClauseLibrary } from "@/components/clause-library";
 import { RichBody, RichEditor } from "@/components/rich-editor";
 import { diffLines } from "@/lib/diff";
@@ -8,10 +8,14 @@ import { htmlToPlain } from "@/lib/html";
 import { toast } from "sonner";
 import {
   ArchiveRestore,
+  BookMarked,
+  ChevronDown,
   Copy,
   FilePlus2,
   History,
   Download,
+  Library,
+  MoreHorizontal,
   Pencil,
   Plus,
   RefreshCw,
@@ -42,6 +46,12 @@ import {
 } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import {
   CATEGORIES,
   SPECIALTIES,
   STAGES,
@@ -71,6 +81,26 @@ const emptyDraft = (): TemplateInput => ({
   ],
   body: "",
 });
+
+function NavButton({
+  active,
+  onClick,
+  children,
+}: {
+  active: boolean;
+  onClick: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={`flex items-center gap-2 rounded-lg px-3 py-2 text-sm ${active ? "bg-primary text-primary-foreground [&_span]:text-primary-foreground/80" : "text-foreground hover:bg-muted"}`}
+    >
+      {children}
+    </button>
+  );
+}
 
 function statusClass(status: string) {
   if (status === "现行") return "bg-emerald-700 text-white";
@@ -150,6 +180,7 @@ export function TemplateDesk() {
   const [clauseUses, setClauseUses] = useState<ClauseUse[]>([]);
   const [missingClauses, setMissingClauses] = useState<ClauseRecord[]>([]);
   const [compareId, setCompareId] = useState<string | null>(null);
+  const [mobileDetail, setMobileDetail] = useState(false);
   const [syncNote, setSyncNote] = useState("");
   const [tokenConfigured, setTokenConfigured] = useState(false);
   const [syncSettings, setSyncSettings] = useState({
@@ -235,6 +266,7 @@ export function TemplateDesk() {
   }, [pool, query, category, stage, status]);
 
   const selected = pool.find((item) => item.id === selectedId) ?? filtered[0] ?? null;
+  const narrowed = Boolean(query.trim()) || category !== "全部" || stage !== "全部" || status !== "全部";
 
   function startCreate() {
     setCreating(true);
@@ -242,12 +274,18 @@ export function TemplateDesk() {
     setDraft(emptyDraft());
     setSelectedId(null);
     setView("library");
+    setClauseOpen(false);
+    setSyncOpen(false);
+    setMobileDetail(true);
     closePanels();
   }
 
   function startEdit(item: TemplateRecord) {
     setCreating(false);
     setEditing(true);
+    setMobileDetail(true);
+    setClauseOpen(false);
+    setSyncOpen(false);
     setDraft({
       code: item.code,
       name: item.name,
@@ -279,6 +317,7 @@ export function TemplateDesk() {
         setEditing(false);
         setCreating(false);
         setSelectedId(result.template.id);
+        setMobileDetail(true);
         await reload(result.template.id);
       } else if (selected) {
         const result = await api<{ template: TemplateRecord; sync?: { message: string; ok: boolean } }>(`/api/templates/${selected.id}`, {
@@ -301,6 +340,7 @@ export function TemplateDesk() {
       toast.success(result.sync?.ok ? "已移入回收站，并同步删除" : result.sync?.message || "已移入回收站");
       setPendingDelete(null);
       setEditing(false);
+      setMobileDetail(false);
       await reload(null);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "删除失败");
@@ -325,6 +365,7 @@ export function TemplateDesk() {
         body: "{}",
       });
       toast.success("已复制一份，状态为待核");
+      setMobileDetail(true);
       await reload(result.template.id);
       setSelectedId(result.template.id);
     } catch (err) {
@@ -358,53 +399,65 @@ export function TemplateDesk() {
   }
 
   return (
-    <div className="flex min-h-screen flex-col">
-      <header className="border-b bg-card/80 px-4 py-4 md:px-6">
-        <div className="mx-auto flex max-w-[1440px] flex-col gap-3 md:flex-row md:items-end md:justify-between">
-          <div>
-            <p className="text-xs tracking-[0.18em] text-muted-foreground">招标 · 采购 · 合同</p>
-            <h1 className="text-2xl font-semibold">招采合同模板台</h1>
-            <p className="mt-1 max-w-2xl text-sm text-muted-foreground">
-              按知识库模板查阅、新增、改格式和正文。待核模板先对照原件，再拿去套用。
-            </p>
+    <div className="flex h-dvh overflow-hidden bg-background">
+      <aside className="hidden h-full w-56 shrink-0 flex-col border-r bg-white md:flex">
+        <div className="border-b px-4 py-5">
+          <p className="text-[11px] tracking-[0.16em] text-muted-foreground">招标 · 采购 · 合同</p>
+          <h1 className="mt-1 text-lg font-semibold">招采合同模板台</h1>
+        </div>
+        <nav className="flex flex-1 flex-col gap-1 p-3">
+          <NavButton active={view === "library" && !clauseOpen && !syncOpen} onClick={() => { setView("library"); setClauseOpen(false); setSyncOpen(false); setMobileDetail(false); closePanels(); }}>
+            <Library />
+            模板库
+            <span className="ml-auto text-xs text-muted-foreground">{templates.length}</span>
+          </NavButton>
+          <NavButton active={clauseOpen} onClick={() => { setClauseOpen(true); setSyncOpen(false); }}>
+            <BookMarked />
+            条款库
+          </NavButton>
+          <NavButton active={view === "trash" && !clauseOpen && !syncOpen} onClick={() => { setView("trash"); setClauseOpen(false); setSyncOpen(false); setMobileDetail(false); closePanels(); }}>
+            <Trash2 />
+            回收站
+            <span className="ml-auto text-xs text-muted-foreground">{trash.length}</span>
+          </NavButton>
+          <NavButton active={syncOpen} onClick={() => { setSyncOpen(true); setClauseOpen(false); }}>
+            <RefreshCw />
+            同步
+          </NavButton>
+        </nav>
+        <div className="border-t p-3">
+          <Button className="w-full" onClick={startCreate}>
+            <FilePlus2 />
+            新增模板
+          </Button>
+        </div>
+      </aside>
+
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+      <header className="shrink-0 border-b bg-white px-4 py-3 md:px-6">
+        <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+          <div className="md:hidden">
+            <h1 className="text-lg font-semibold">招采合同模板台</h1>
+            <div className="mt-2 flex flex-wrap gap-2">
+              <Button size="sm" variant={view === "library" && !clauseOpen && !syncOpen ? "default" : "outline"} onClick={() => { setView("library"); setClauseOpen(false); setSyncOpen(false); setMobileDetail(false); closePanels(); }}>模板库 {templates.length}</Button>
+              <Button size="sm" variant={clauseOpen ? "default" : "outline"} onClick={() => { setClauseOpen(true); setSyncOpen(false); setMobileDetail(false); }}>条款库</Button>
+              <Button size="sm" variant={view === "trash" ? "default" : "outline"} onClick={() => { setView("trash"); setClauseOpen(false); setSyncOpen(false); setMobileDetail(false); closePanels(); }}>回收站 {trash.length}</Button>
+              <Button size="sm" variant={syncOpen ? "default" : "outline"} onClick={() => { setSyncOpen(true); setClauseOpen(false); setMobileDetail(false); }}>同步</Button>
+              <Button size="sm" onClick={startCreate}>新增模板</Button>
+            </div>
           </div>
-          <div className="flex flex-wrap gap-2">
-            <Button
-              variant={view === "library" ? "default" : "outline"}
-              onClick={() => {
-                setView("library");
-                closePanels();
-              }}
-            >
-              模板库 {templates.length}
-            </Button>
-            <Button
-              variant={view === "trash" ? "default" : "outline"}
-              onClick={() => {
-                setView("trash");
-                closePanels();
-              }}
-            >
-              回收站 {trash.length}
-            </Button>
-            <Button variant="outline" onClick={() => setSyncOpen((open) => !open)}>
-              <RefreshCw />
-              同步
-            </Button>
-            <Button variant="outline" onClick={() => setClauseOpen((open) => !open)}>
-              条款库
-            </Button>
-            <Button onClick={startCreate}>
-              <FilePlus2 />
-              新增模板
-            </Button>
+          <div className="relative w-full md:max-w-md">
+            <Search className="pointer-events-none absolute top-2 left-2 size-4 text-muted-foreground" />
+            <Input className="pl-8" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="搜名称、编号、正文" />
           </div>
+          <p className="hidden text-sm text-muted-foreground md:block">待核模板先对照原件，再拿去套用。</p>
         </div>
       </header>
 
+      <div className={`min-h-0 flex-1 ${!editing && (clauseOpen || syncOpen) ? "overflow-auto" : "overflow-hidden"}`}>
       {syncOpen ? (
-        <div className="mx-auto w-full max-w-[1440px] px-4 pt-4 md:px-6">
-          <div className="rounded-xl border bg-card p-4">
+        <div className="px-4 pt-4 md:px-6">
+          <div className="rounded-2xl border bg-card p-5 shadow-sm">
             <div className="flex flex-wrap items-start justify-between gap-2">
               <div>
                 <h2 className="font-medium">知识库与 GitHub 同步</h2>
@@ -462,21 +515,20 @@ export function TemplateDesk() {
 
       {clauseOpen ? <ClauseLibrary onClose={() => setClauseOpen(false)} /> : null}
 
-      <div className="mx-auto grid w-full max-w-[1440px] flex-1 gap-4 px-4 py-4 md:grid-cols-[280px_minmax(0,1fr)] md:px-6">
-        <aside className="flex flex-col gap-3">
-          <div className="relative">
-            <Search className="pointer-events-none absolute top-2 left-2 size-4 text-muted-foreground" />
-            <Input className="pl-8" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="搜名称、编号、正文" />
+      {!editing && (clauseOpen || syncOpen) ? null : (
+      <div className="grid h-full min-h-0 gap-4 px-4 py-4 md:grid-cols-[300px_minmax(0,1fr)] md:px-6">
+        <aside className={`min-h-0 flex-col gap-3 ${mobileDetail || editing ? "hidden md:flex" : "flex"}`}>
+          <div className="grid shrink-0 grid-cols-3 gap-2">
+            <FilterSelect label="类别" value={category} onChange={setCategory} options={["全部", ...CATEGORIES]} />
+            <FilterSelect label="阶段" value={stage} onChange={setStage} options={["全部", ...STAGES]} />
+            <FilterSelect label="状态" value={status} onChange={setStatus} options={["全部", ...STATUSES]} />
           </div>
-          <FilterSelect label="类别" value={category} onChange={setCategory} options={["全部", ...CATEGORIES]} />
-          <FilterSelect label="阶段" value={stage} onChange={setStage} options={["全部", ...STAGES]} />
-          <FilterSelect label="状态" value={status} onChange={setStatus} options={["全部", ...STATUSES]} />
-          <div className="min-h-0 flex-1 overflow-auto rounded-xl border bg-card">
+          <div className="min-h-0 flex-1 overflow-auto rounded-2xl border bg-white shadow-sm">
             {loading ? <p className="p-4 text-sm text-muted-foreground">正在读取模板库…</p> : null}
             {error ? <p className="p-4 text-sm text-destructive">{error}</p> : null}
             {!loading && !error && filtered.length === 0 ? (
               <p className="p-4 text-sm text-muted-foreground">
-                {view === "trash" ? "回收站是空的。" : "没有符合条件的模板。可以换个筛选，或新增一份。"}
+                {view === "trash" && !narrowed ? "回收站是空的。" : "没有符合条件的模板。可以换个筛选，或新增一份。"}
               </p>
             ) : null}
             <ul>
@@ -488,9 +540,12 @@ export function TemplateDesk() {
                       setSelectedId(item.id);
                       setEditing(false);
                       setCreating(false);
+                      setClauseOpen(false);
+                      setSyncOpen(false);
+                      setMobileDetail(true);
                       closePanels();
                     }}
-                    className={`flex w-full flex-col gap-1 border-b px-3 py-3 text-left hover:bg-muted ${selected?.id === item.id && !creating ? "bg-muted" : ""}`}
+                    className={`flex w-full flex-col gap-1 border-b px-3 py-3 text-left hover:bg-muted/70 ${selected?.id === item.id && !creating ? "border-l-2 border-l-primary bg-primary/15" : "border-l-2 border-l-transparent"}`}
                   >
                     <span className="flex items-center justify-between gap-2">
                       <span className="font-medium">{item.name}</span>
@@ -506,7 +561,7 @@ export function TemplateDesk() {
           </div>
         </aside>
 
-        <main className="min-w-0 rounded-xl border bg-card p-4 md:p-6">
+        <main className={`min-h-0 min-w-0 overflow-auto rounded-2xl border bg-white p-4 shadow-sm md:p-6 ${mobileDetail || editing || creating ? "block" : "hidden md:block"}`}>
           {editing && draft ? (
             <Editor
               draft={draft}
@@ -515,14 +570,18 @@ export function TemplateDesk() {
               onCancel={() => {
                 setEditing(false);
                 setCreating(false);
+                if (creating) setMobileDetail(false);
               }}
               onSave={() => void saveDraft()}
               clauseUses={clauseUses}
             />
           ) : selected ? (
             <div className="flex flex-col gap-4">
+              <Button className="w-fit md:hidden" variant="outline" size="sm" onClick={() => setMobileDetail(false)}>
+                返回列表
+              </Button>
               <div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
-                <div>
+                <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
                     <h2 className="text-xl font-semibold">{selected.name}</h2>
                     <Badge className={statusClass(selected.status)}>{selected.status}</Badge>
@@ -532,7 +591,7 @@ export function TemplateDesk() {
                     {selected.version ? ` · ${selected.version}` : ""} · {selected.category} · {selected.stage} · {selected.specialty}
                   </p>
                 </div>
-                <div className="flex flex-wrap gap-2">
+                <div className="flex shrink-0 flex-wrap gap-2 md:flex-nowrap">
                   {view === "trash" ? (
                     <Button onClick={() => void restore(selected)}>
                       <ArchiveRestore />
@@ -540,41 +599,53 @@ export function TemplateDesk() {
                     </Button>
                   ) : (
                     <>
-                      <Button variant="outline" onClick={() => startEdit(selected)}>
+                      <Button onClick={() => startEdit(selected)}>
                         <Pencil />
-                        改格式和内容
+                        修改
                       </Button>
-                      <Button variant="outline" onClick={() => downloadExport(selected.id, "docx")}>
-                        <Download />
-                        Word
-                      </Button>
-                      <Button variant="outline" onClick={() => downloadExport(selected.id, "pdf")}>PDF</Button>
-                      <Button variant="outline" onClick={() => downloadExport(selected.id, "md")}>Markdown</Button>
-                      <Button variant="outline" onClick={() => downloadExport(selected.id, "xlsx")}>Excel</Button>
                       <Button variant="outline" onClick={() => setFillOpen(true)}>
                         填写一份
                       </Button>
-                      <Button variant="outline" onClick={() => void duplicate(selected)}>
-                        <Copy />
-                        复制
-                      </Button>
-                      <Button
-                        variant="outline"
-                        onClick={() => {
-                          if (showRevisions) {
-                            setShowRevisions(false);
-                            return;
-                          }
-                          void openRevisions(selected);
-                        }}
-                      >
-                        <History />
-                        修订
-                      </Button>
-                      <Button variant="destructive" onClick={() => setPendingDelete(selected)}>
-                        <Trash2 />
-                        删除
-                      </Button>
+                      <DropdownMenu>
+                        <DropdownMenuTrigger render={<Button variant="outline" />}>
+                          <Download />
+                          导出
+                          <ChevronDown />
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end" className="min-w-36 w-auto">
+                          <DropdownMenuItem onClick={() => downloadExport(selected.id, "docx")}>Word</DropdownMenuItem>
+                          <DropdownMenuItem onClick={() => downloadExport(selected.id, "pdf")}>PDF</DropdownMenuItem>
+                          <DropdownMenuItem onClick={() => downloadExport(selected.id, "md")}>Markdown</DropdownMenuItem>
+                          <DropdownMenuItem onClick={() => downloadExport(selected.id, "xlsx")}>Excel</DropdownMenuItem>
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                      <DropdownMenu>
+                        <DropdownMenuTrigger render={<Button variant="outline" size="icon" aria-label="更多操作" />}>
+                          <MoreHorizontal />
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end" className="min-w-36 w-auto">
+                          <DropdownMenuItem onClick={() => void duplicate(selected)}>
+                            <Copy />
+                            复制
+                          </DropdownMenuItem>
+                          <DropdownMenuItem
+                            onClick={() => {
+                              if (showRevisions) {
+                                setShowRevisions(false);
+                                return;
+                              }
+                              void openRevisions(selected);
+                            }}
+                          >
+                            <History />
+                            修订
+                          </DropdownMenuItem>
+                          <DropdownMenuItem variant="destructive" onClick={() => setPendingDelete(selected)}>
+                            <Trash2 />
+                            删除
+                          </DropdownMenuItem>
+                        </DropdownMenuContent>
+                      </DropdownMenu>
                     </>
                   )}
                 </div>
@@ -622,7 +693,7 @@ export function TemplateDesk() {
 
               {fillOpen ? <FillPanel template={selected} onClose={() => setFillOpen(false)} /> : null}
               {showRevisions && view === "library" ? (
-                <div className="rounded-lg border p-3">
+                <div className="rounded-xl border bg-muted/30 p-4">
                   <div className="mb-2 flex items-center justify-between">
                     <h3 className="font-medium">修订记录</h3>
                     <Button variant="ghost" size="sm" onClick={() => setShowRevisions(false)}>
@@ -662,6 +733,9 @@ export function TemplateDesk() {
             </div>
           )}
         </main>
+      </div>
+      )}
+      </div>
       </div>
 
       <AlertDialog open={Boolean(pendingDelete)} onOpenChange={(open) => !open && setPendingDelete(null)}>
@@ -900,9 +974,17 @@ function Editor({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-xl font-semibold">{creating ? "新增模板" : "修改格式和内容"}</h2>
         <div className="flex flex-wrap gap-2">
-          <Button variant="outline" onClick={() => void downloadDraft(draft, "docx")}>导出 Word</Button>
-          <Button variant="outline" onClick={() => void downloadDraft(draft, "md")}>导出 Markdown</Button>
-          <Button variant="outline" onClick={() => void downloadDraft(draft, "xlsx")}>导出 Excel</Button>
+          <DropdownMenu>
+            <DropdownMenuTrigger render={<Button variant="outline" />}>
+              导出
+              <ChevronDown />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="min-w-36 w-auto">
+              <DropdownMenuItem onClick={() => void downloadDraft(draft, "docx")}>Word</DropdownMenuItem>
+              <DropdownMenuItem onClick={() => void downloadDraft(draft, "md")}>Markdown</DropdownMenuItem>
+              <DropdownMenuItem onClick={() => void downloadDraft(draft, "xlsx")}>Excel</DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
           <Button variant="outline" onClick={onCancel}>
             取消
           </Button>
@@ -1115,7 +1197,7 @@ function FillPanel({ template, onClose }: { template: TemplateRecord; onClose: (
   const filled = useMemo(() => applyFill(template, values), [template, values]);
 
   return (
-    <div className="rounded-lg border p-3">
+    <div className="rounded-xl border bg-muted/30 p-4">
       <div className="mb-3 flex items-center justify-between gap-2">
         <h3 className="font-medium">填写一份（不改模板）</h3>
         <Button variant="ghost" size="sm" onClick={onClose}>关闭</Button>

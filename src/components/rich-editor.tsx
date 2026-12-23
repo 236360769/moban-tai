@@ -127,21 +127,30 @@ export function RichEditor({
   const wrap = String(editor.getAttributes("image").wrap || "block");
 
   return (
-    <div className="overflow-hidden rounded-lg border bg-[#f7f4ee]">
-      <div className="flex flex-wrap gap-1 border-b bg-card p-2">
-        <Tool active={editor.isActive("bold")} onClick={() => editor.chain().focus().toggleBold().run()}>加粗</Tool>
-        <Tool active={editor.isActive("italic")} onClick={() => editor.chain().focus().toggleItalic().run()}>斜体</Tool>
-        <Tool active={editor.isActive("underline")} onClick={() => editor.chain().focus().toggleUnderline().run()}>下划线</Tool>
-        <Tool active={editor.isActive("strike")} onClick={() => editor.chain().focus().toggleStrike().run()}>删除线</Tool>
-        <Tool active={editor.isActive("heading", { level: 1 })} onClick={() => editor.chain().focus().toggleHeading({ level: 1 }).run()}>标题1</Tool>
-        <Tool active={editor.isActive("heading", { level: 2 })} onClick={() => editor.chain().focus().toggleHeading({ level: 2 }).run()}>标题2</Tool>
-        <Tool active={editor.isActive("heading", { level: 3 })} onClick={() => editor.chain().focus().toggleHeading({ level: 3 }).run()}>标题3</Tool>
-        <Tool active={editor.isActive("bulletList")} onClick={() => editor.chain().focus().toggleBulletList().run()}>项目符号</Tool>
-        <Tool active={editor.isActive("orderedList")} onClick={() => editor.chain().focus().toggleOrderedList().run()}>编号</Tool>
-        <Tool active={editor.isActive({ textAlign: "left" })} onClick={() => editor.chain().focus().setTextAlign("left").run()}>左对齐</Tool>
-        <Tool active={editor.isActive({ textAlign: "center" })} onClick={() => editor.chain().focus().setTextAlign("center").run()}>居中</Tool>
-        <Tool active={editor.isActive({ textAlign: "right" })} onClick={() => editor.chain().focus().setTextAlign("right").run()}>右对齐</Tool>
-        <Tool onClick={() => editor.chain().focus().setTextAlign("justify").run()}>两端对齐</Tool>
+    <div className="overflow-hidden rounded-xl border bg-[#f6f7f6]">
+      <div className="flex flex-wrap items-center gap-1 border-b bg-white p-2">
+        <div className="flex flex-wrap gap-1">
+          <Tool active={editor.isActive("bold")} onClick={() => editor.chain().focus().toggleBold().run()}>加粗</Tool>
+          <Tool active={editor.isActive("italic")} onClick={() => editor.chain().focus().toggleItalic().run()}>斜体</Tool>
+          <Tool active={editor.isActive("underline")} onClick={() => editor.chain().focus().toggleUnderline().run()}>下划线</Tool>
+          <Tool active={editor.isActive("strike")} onClick={() => editor.chain().focus().toggleStrike().run()}>删除线</Tool>
+        </div>
+        <span className="mx-1 hidden h-5 w-px bg-border sm:block" />
+        <div className="flex flex-wrap gap-1">
+          <Tool active={editor.isActive("heading", { level: 1 })} onClick={() => editor.chain().focus().toggleHeading({ level: 1 }).run()}>标题1</Tool>
+          <Tool active={editor.isActive("heading", { level: 2 })} onClick={() => editor.chain().focus().toggleHeading({ level: 2 }).run()}>标题2</Tool>
+          <Tool active={editor.isActive("heading", { level: 3 })} onClick={() => editor.chain().focus().toggleHeading({ level: 3 }).run()}>标题3</Tool>
+          <Tool active={editor.isActive("bulletList")} onClick={() => editor.chain().focus().toggleBulletList().run()}>项目符号</Tool>
+          <Tool active={editor.isActive("orderedList")} onClick={() => editor.chain().focus().toggleOrderedList().run()}>编号</Tool>
+        </div>
+        <span className="mx-1 hidden h-5 w-px bg-border sm:block" />
+        <div className="flex flex-wrap gap-1">
+          <Tool active={editor.isActive({ textAlign: "left" })} onClick={() => editor.chain().focus().setTextAlign("left").run()}>左对齐</Tool>
+          <Tool active={editor.isActive({ textAlign: "center" })} onClick={() => editor.chain().focus().setTextAlign("center").run()}>居中</Tool>
+          <Tool active={editor.isActive({ textAlign: "right" })} onClick={() => editor.chain().focus().setTextAlign("right").run()}>右对齐</Tool>
+          <Tool onClick={() => editor.chain().focus().setTextAlign("justify").run()}>两端对齐</Tool>
+        </div>
+        <span className="mx-1 hidden h-5 w-px bg-border sm:block" />
         <select
           className="h-7 rounded-md border bg-background px-2 text-xs"
           defaultValue=""
@@ -166,6 +175,7 @@ export function RichEditor({
             <option key={size} value={size}>{size}</option>
           ))}
         </select>
+        <span className="mx-1 hidden h-5 w-px bg-border sm:block" />
         <Tool onClick={() => editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()}>插入表格</Tool>
         <Tool onClick={() => fileRef.current?.click()}>插入图片</Tool>
         <input

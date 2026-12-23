@@ -56,8 +56,8 @@ export function ClauseLibrary({ onClose }: { onClose: () => void }) {
   }
 
   return (
-    <div className="mx-auto w-full max-w-[1440px] px-4 pt-4 md:px-6">
-      <div className="rounded-xl border bg-card p-4">
+    <div className="px-4 pt-4 md:px-6">
+      <div className="rounded-2xl border bg-card p-5 shadow-sm">
         <div className="flex items-center justify-between gap-2">
           <div>
             <h2 className="font-medium">条款库</h2>
