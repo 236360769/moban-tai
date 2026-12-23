@@ -23,6 +23,9 @@ type Row = {
   deleted_at: string | Date | null;
   created_at: string | Date;
   updated_at: string | Date;
+  checked_source?: string;
+  confirmed_by?: string;
+  confirmed_at?: string | Date | null;
 };
 
 const seedCache = globalThis as unknown as { templateSeed?: Promise<void> };
@@ -57,6 +60,9 @@ function mapRow(row: Row): TemplateRecord {
     deletedAt: iso(row.deleted_at),
     createdAt: iso(row.created_at) ?? "",
     updatedAt: iso(row.updated_at) ?? "",
+    checkedSource: row.checked_source ?? "",
+    confirmedBy: row.confirmed_by ?? "",
+    confirmedAt: iso(row.confirmed_at ?? null),
   };
 }
 
@@ -134,17 +140,37 @@ function clean(input: TemplateInput): TemplateInput {
     sourceNote: (input.sourceNote ?? "").trim().slice(0, 1000),
     sections: input.sections,
     body,
+    checkedSource: (input.checkedSource ?? "").trim().slice(0, 300),
+    confirmedBy: (input.confirmedBy ?? "").trim().slice(0, 80),
+    clauseIds: Array.isArray(input.clauseIds) ? input.clauseIds.filter((id) => typeof id === "string").slice(0, 40) : [],
+  };
+}
+
+function confirmation(data: TemplateInput, previous?: TemplateRecord): { checkedSource: string; confirmedBy: string; confirmedAt: string | null } {
+  if (data.status !== "现行") {
+    return { checkedSource: data.checkedSource ?? "", confirmedBy: "", confirmedAt: null };
+  }
+  const checkedSource = (data.checkedSource ?? "").trim();
+  const confirmedBy = (data.confirmedBy ?? "").trim();
+  if (!checkedSource) throw new Error("改成现行前，请填写对照过的原件");
+  if (!confirmedBy) throw new Error("改成现行前，需要记下确认人");
+  const unchanged = previous?.status === "现行" && previous.checkedSource === checkedSource && previous.confirmedBy === confirmedBy;
+  return {
+    checkedSource,
+    confirmedBy,
+    confirmedAt: unchanged ? previous.confirmedAt : new Date().toISOString(),
   };
 }
 
 export async function createTemplate(input: TemplateInput): Promise<TemplateRecord> {
   await ensureSeed();
   const data = clean(input);
+  const confirm = confirmation(data);
   const id = randomUUID();
   await sql(
     `insert into templates
-      (id, code, name, category, stage, specialty, status, version, summary, usage_notes, source_note, sections, body, seeded)
-     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb,$13,false)`,
+      (id, code, name, category, stage, specialty, status, version, summary, usage_notes, source_note, sections, body, seeded, checked_source, confirmed_by, confirmed_at)
+     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb,$13,false,$14,$15,$16)`,
     [
       id,
       data.code,
@@ -159,8 +185,13 @@ export async function createTemplate(input: TemplateInput): Promise<TemplateReco
       data.sourceNote,
       JSON.stringify(data.sections),
       data.body,
+      confirm.checkedSource,
+      confirm.confirmedBy,
+      confirm.confirmedAt,
     ],
   );
+  const { linkClauses } = await import("@/lib/clauses");
+  await linkClauses(id, data.clauseIds ?? []);
   const created = await getTemplate(id);
   if (!created) throw new Error("新建失败");
   return created;
@@ -170,6 +201,9 @@ export async function updateTemplate(id: string, input: TemplateInput, note: str
   const current = await getTemplate(id);
   if (!current || current.deletedAt) throw new Error("模板不存在");
   const data = clean(input);
+  if (data.status === "现行" && !data.confirmedBy && current.confirmedBy) data.confirmedBy = current.confirmedBy;
+  if (data.status === "现行" && !data.checkedSource && current.checkedSource) data.checkedSource = current.checkedSource;
+  const confirm = confirmation(data, current);
   await sql(
     `insert into template_revisions (id, template_id, snapshot, note) values ($1,$2,$3::jsonb,$4)`,
     [
@@ -188,6 +222,9 @@ export async function updateTemplate(id: string, input: TemplateInput, note: str
         sourceNote: current.sourceNote,
         sections: current.sections,
         body: current.body,
+        checkedSource: current.checkedSource,
+        confirmedBy: current.confirmedBy,
+        confirmedAt: current.confirmedAt,
       }),
       note.slice(0, 200),
     ],
@@ -195,7 +232,8 @@ export async function updateTemplate(id: string, input: TemplateInput, note: str
   await sql(
     `update templates set
       code=$2, name=$3, category=$4, stage=$5, specialty=$6, status=$7, version=$8,
-      summary=$9, usage_notes=$10, source_note=$11, sections=$12::jsonb, body=$13, updated_at=now()
+      summary=$9, usage_notes=$10, source_note=$11, sections=$12::jsonb, body=$13,
+      checked_source=$14, confirmed_by=$15, confirmed_at=$16, updated_at=now()
      where id=$1 and deleted_at is null`,
     [
       id,
@@ -211,8 +249,13 @@ export async function updateTemplate(id: string, input: TemplateInput, note: str
       data.sourceNote,
       JSON.stringify(data.sections),
       data.body,
+      confirm.checkedSource,
+      confirm.confirmedBy,
+      confirm.confirmedAt,
     ],
   );
+  const { linkClauses } = await import("@/lib/clauses");
+  await linkClauses(id, data.clauseIds ?? []);
   const updated = await getTemplate(id);
   if (!updated) throw new Error("保存失败");
   return updated;
@@ -242,6 +285,8 @@ export async function duplicateTemplate(id: string): Promise<TemplateRecord> {
     name: `${current.name}（副本）`.slice(0, 200),
     status: "待核",
     sourceNote: `复制自 ${current.code} ${current.name}`,
+    checkedSource: "",
+    confirmedBy: "",
   });
 }
 

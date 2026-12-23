@@ -1,7 +1,9 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import { ClauseLibrary } from "@/components/clause-library";
 import { RichBody, RichEditor } from "@/components/rich-editor";
+import { diffLines } from "@/lib/diff";
 import { htmlToPlain } from "@/lib/html";
 import { toast } from "sonner";
 import {
@@ -44,6 +46,8 @@ import {
   SPECIALTIES,
   STAGES,
   STATUSES,
+  type ClauseRecord,
+  type ClauseUse,
   type RevisionRecord,
   type Section,
   type TemplateInput,
@@ -91,7 +95,7 @@ async function downloadExport(id: string, format: "docx" | "pdf" | "md" | "xlsx"
   URL.revokeObjectURL(url);
 }
 
-async function downloadDraft(template: TemplateInput, format: "docx" | "md" | "xlsx") {
+async function downloadDraft(template: TemplateInput, format: "docx" | "pdf" | "md" | "xlsx") {
   const response = await fetch("/api/export", {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -142,6 +146,10 @@ export function TemplateDesk() {
   const [revisions, setRevisions] = useState<RevisionRecord[]>([]);
   const [showRevisions, setShowRevisions] = useState(false);
   const [syncOpen, setSyncOpen] = useState(false);
+  const [clauseOpen, setClauseOpen] = useState(false);
+  const [clauseUses, setClauseUses] = useState<ClauseUse[]>([]);
+  const [missingClauses, setMissingClauses] = useState<ClauseRecord[]>([]);
+  const [compareId, setCompareId] = useState<string | null>(null);
   const [syncNote, setSyncNote] = useState("");
   const [tokenConfigured, setTokenConfigured] = useState(false);
   const [syncSettings, setSyncSettings] = useState({
@@ -193,6 +201,20 @@ export function TemplateDesk() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  useEffect(() => {
+    if (!selectedId || editing) return;
+    void fetch(`/api/templates/${selectedId}`)
+      .then(async (response) => {
+        const data = (await response.json()) as { clauseUses?: ClauseUse[]; missingClauses?: ClauseRecord[] };
+        setClauseUses(data.clauseUses ?? []);
+        setMissingClauses(data.missingClauses ?? []);
+      })
+      .catch(() => {
+        setClauseUses([]);
+        setMissingClauses([]);
+      });
+  }, [selectedId, editing, templates]);
+
   function closePanels() {
     setShowRevisions(false);
     setFillOpen(false);
@@ -239,6 +261,9 @@ export function TemplateDesk() {
       sourceNote: item.sourceNote,
       sections: item.sections,
       body: item.body,
+      checkedSource: item.checkedSource,
+      confirmedBy: item.confirmedBy,
+      clauseIds: clauseUses.map((itemUse) => itemUse.clauseId),
     });
   }
 
@@ -366,6 +391,9 @@ export function TemplateDesk() {
               <RefreshCw />
               同步
             </Button>
+            <Button variant="outline" onClick={() => setClauseOpen((open) => !open)}>
+              条款库
+            </Button>
             <Button onClick={startCreate}>
               <FilePlus2 />
               新增模板
@@ -432,6 +460,8 @@ export function TemplateDesk() {
         </div>
       ) : null}
 
+      {clauseOpen ? <ClauseLibrary onClose={() => setClauseOpen(false)} /> : null}
+
       <div className="mx-auto grid w-full max-w-[1440px] flex-1 gap-4 px-4 py-4 md:grid-cols-[280px_minmax(0,1fr)] md:px-6">
         <aside className="flex flex-col gap-3">
           <div className="relative">
@@ -487,6 +517,7 @@ export function TemplateDesk() {
                 setCreating(false);
               }}
               onSave={() => void saveDraft()}
+              clauseUses={clauseUses}
             />
           ) : selected ? (
             <div className="flex flex-col gap-4">
@@ -551,7 +582,22 @@ export function TemplateDesk() {
 
               {selected.status !== "现行" ? (
                 <p className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-950">
-                  这份模板当前是「{selected.status}」。套用前先对照原件和使用说明，不要把历史审批栏或旧签约主体直接拿去用。
+                  这份模板当前是「{selected.status}」。套用前先对照原件和使用说明，不要把历史审批栏或旧签约主体直接拿去用。导出文件会标明「待核，不得直接套用」。
+                </p>
+              ) : (
+                <p className="rounded-lg border px-3 py-2 text-sm">
+                  已对照原件：{selected.checkedSource || "未记录"}。确认人：{selected.confirmedBy || "未记录"}
+                  {selected.confirmedAt ? `。确认时间：${new Date(selected.confirmedAt).toLocaleString("zh-CN", { timeZone: "Asia/Shanghai" })}` : ""}
+                </p>
+              )}
+              {clauseUses.some((item) => item.stale) ? (
+                <p className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-950">
+                  条款库里有更新：{clauseUses.filter((item) => item.stale).map((item) => item.title).join("、")}。打开修改后可换成新条款。
+                </p>
+              ) : null}
+              {missingClauses.length > 0 ? (
+                <p className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-950">
+                  还没有插入必用条款：{missingClauses.map((item) => item.title).join("、")}。
                 </p>
               ) : null}
 
@@ -590,12 +636,18 @@ export function TemplateDesk() {
                         <span>
                           {new Date(revision.createdAt).toLocaleString("zh-CN", { timeZone: "Asia/Shanghai" })} · {revision.note}
                         </span>
-                        <Button size="sm" variant="outline" onClick={() => void rollback(revision.id)}>
-                          回到此版
-                        </Button>
+                        <div className="flex gap-2">
+                          <Button size="sm" variant="outline" onClick={() => setCompareId(revision.id)}>
+                            对照
+                          </Button>
+                          <Button size="sm" variant="outline" onClick={() => void rollback(revision.id)}>
+                            回到此版
+                          </Button>
+                        </div>
                       </li>
                     ))}
                   </ul>
+                  {compareId && selected ? <RevisionCompare current={selected} revision={revisions.find((item) => item.id === compareId) ?? null} /> : null}
                 </div>
               ) : null}
             </div>
@@ -750,15 +802,66 @@ function Editor({
   onChange,
   onCancel,
   onSave,
+  clauseUses,
 }: {
   draft: TemplateInput;
   creating: boolean;
   onChange: (draft: TemplateInput) => void;
   onCancel: () => void;
   onSave: () => void;
+  clauseUses: ClauseUse[];
 }) {
+  const [clauses, setClauses] = useState<ClauseRecord[]>([]);
+  const [insertHtml, setInsertHtml] = useState("");
+  const [insertKey, setInsertKey] = useState(0);
+  const [editorEpoch, setEditorEpoch] = useState(0);
+  useEffect(() => {
+    void fetch("/api/clauses")
+      .then(async (response) => {
+        const data = (await response.json()) as { clauses?: ClauseRecord[] };
+        setClauses(data.clauses ?? []);
+      })
+      .catch(() => setClauses([]));
+  }, []);
+
   function patch(partial: Partial<TemplateInput>) {
     onChange({ ...draft, ...partial });
+  }
+
+  async function importFile(file: File) {
+    const form = new FormData();
+    form.append("file", file);
+    const response = await fetch("/api/import", { method: "POST", body: form });
+    const data = (await response.json()) as { draft?: TemplateInput; error?: string };
+    if (!response.ok || !data.draft) {
+      toast.error(data.error || "导入失败");
+      return;
+    }
+    onChange({
+      ...draft,
+      ...data.draft,
+      code: data.draft.code || draft.code,
+      name: data.draft.name || draft.name,
+      status: "待核",
+    });
+    setEditorEpoch((value) => value + 1);
+    toast.success("已识别文件内容，请核对后再保存");
+  }
+
+  function insertClause(clause: ClauseRecord) {
+    const html = clauseHtml(clause);
+    setInsertHtml(html);
+    setInsertKey((value) => value + 1);
+    patch({ clauseIds: [...new Set([...(draft.clauseIds ?? []), clause.id])] });
+  }
+
+  function refreshClause(use: ClauseUse) {
+    const clause = clauses.find((item) => item.id === use.clauseId);
+    if (!clause) return;
+    const nextHtml = clauseHtml(clause);
+    setInsertHtml(nextHtml);
+    setInsertKey((value) => value + 1);
+    patch({ clauseIds: [...new Set([...(draft.clauseIds ?? []), clause.id])] });
   }
 
   function updateSection(id: string, next: Section) {
@@ -807,6 +910,20 @@ function Editor({
         </div>
       </div>
       <p className="text-sm text-muted-foreground">导出前不用先保存。系统会自动识别标题、字段、表格、待填空位、正文和图片。</p>
+      {creating ? (
+        <label className="grid gap-1 text-sm">
+          <span>导入 Word、Markdown 或 Excel，自动识别</span>
+          <Input
+            type="file"
+            accept=".docx,.md,.markdown,.txt,.xlsx"
+            onChange={(event) => {
+              const file = event.target.files?.[0];
+              event.target.value = "";
+              if (file) void importFile(file);
+            }}
+          />
+        </label>
+      ) : null}
       <div className="grid gap-3 md:grid-cols-2">
         <Field label="名称" value={draft.name} onChange={(name) => patch({ name })} />
         <Field label="编号" value={draft.code} onChange={(code) => patch({ code })} />
@@ -815,6 +932,33 @@ function Editor({
         <FilterSelect label="阶段" value={draft.stage} onChange={(stage) => patch({ stage })} options={STAGES} />
         <FilterSelect label="专业" value={draft.specialty} onChange={(specialty) => patch({ specialty })} options={SPECIALTIES} />
         <FilterSelect label="状态" value={draft.status} onChange={(status) => patch({ status })} options={STATUSES} />
+      </div>
+      {draft.status === "现行" ? (
+        <Field label="对照过的原件" value={draft.checkedSource ?? ""} onChange={(checkedSource) => patch({ checkedSource })} />
+      ) : null}
+      <div className="flex flex-wrap items-end gap-2">
+        <label className="grid gap-1 text-sm">
+          <span>插入条款</span>
+          <select
+            className="h-9 rounded-md border bg-background px-2 text-sm"
+            defaultValue=""
+            onChange={(event) => {
+              const clause = clauses.find((item) => item.id === event.target.value);
+              event.target.value = "";
+              if (clause) insertClause(clause);
+            }}
+          >
+            <option value="">选择条款库中的条款</option>
+            {clauses.map((clause) => (
+              <option key={clause.id} value={clause.id}>{clause.title} · {clause.specialty}{clause.mandatory ? " · 必用" : ""}</option>
+            ))}
+          </select>
+        </label>
+        {clauseUses.filter((item) => item.stale).map((item) => (
+          <Button key={item.clauseId} variant="outline" size="sm" onClick={() => refreshClause(item)}>
+            换成新的「{item.title}」
+          </Button>
+        ))}
       </div>
       <label className="grid gap-1 text-sm">
         <span>摘要</span>
@@ -856,7 +1000,7 @@ function Editor({
 
       <div className="grid gap-1 text-sm">
         <span>合同或文件正文（按 Word 方式编辑）</span>
-        <RichEditor value={draft.body} onChange={(body) => patch({ body })} />
+        <RichEditor key={editorEpoch} value={draft.body} onChange={(body) => patch({ body })} insertHtml={insertHtml} insertKey={insertKey} />
       </div>
     </div>
   );
@@ -986,16 +1130,19 @@ function FillPanel({ template, onClose }: { template: TemplateRecord; onClose: (
         ))}
       </div>
       <pre className="mt-3 max-h-72 overflow-auto whitespace-pre-wrap rounded-md bg-muted/60 p-3 font-sans text-sm leading-6">{filled}</pre>
-      <Button
-        className="mt-3"
-        variant="outline"
-        onClick={() => {
-          void navigator.clipboard.writeText(filled);
-          toast.success("填写稿已复制");
-        }}
-      >
-        复制填写稿
-      </Button>
+      <div className="mt-3 flex flex-wrap gap-2">
+        <Button
+          variant="outline"
+          onClick={() => {
+            void navigator.clipboard.writeText(filled);
+            toast.success("填写稿已复制");
+          }}
+        >
+          复制填写稿
+        </Button>
+        <Button variant="outline" onClick={() => void exportFilled(template, values, blanks, "docx")}>导出填写稿 Word</Button>
+        <Button variant="outline" onClick={() => void exportFilled(template, values, blanks, "pdf")}>导出填写稿 PDF</Button>
+      </div>
     </div>
   );
 }
@@ -1005,6 +1152,74 @@ function collectBlanks(template: TemplateRecord): string[] {
   const found = new Set<string>();
   for (const match of text.matchAll(/【[^】]{0,40}】|_{2,}|待填/g)) found.add(match[0]);
   return [...found].slice(0, 40);
+}
+
+function RevisionCompare({ current, revision }: { current: TemplateRecord; revision: RevisionRecord | null }) {
+  if (!revision) return null;
+  const before = revisionText(revision.snapshot);
+  const after = revisionText(current);
+  const rows = diffLines(before, after);
+  const changed = rows.filter((row) => row.changed).length;
+  return (
+    <div className="mt-3 overflow-auto rounded-md border">
+      <p className="border-b px-3 py-2 text-sm">与当前稿对照，有 {changed} 行不同。左边是这一版，右边是当前稿。</p>
+      <div className="grid grid-cols-2 text-sm">
+        {rows.map((row, index) => (
+          <div key={`${index}-${row.left}-${row.right}`} className="contents">
+            <pre className={`whitespace-pre-wrap px-3 py-1 font-sans ${row.changed ? "bg-amber-50" : ""}`}>{row.left || " "}</pre>
+            <pre className={`whitespace-pre-wrap border-l px-3 py-1 font-sans ${row.changed ? "bg-emerald-50" : ""}`}>{row.right || " "}</pre>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function clauseHtml(clause: ClauseRecord): string {
+  const escape = (value: string) => value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+  const paragraphs = clause.body.split(/\n+/).map((line) => line.trim()).filter(Boolean).map((line) => `<p>${escape(line)}</p>`).join("");
+  return `<h2>${escape(clause.title)}</h2>${paragraphs}`;
+}
+
+function revisionText(snapshot: TemplateInput): string {
+  return [snapshot.name, snapshot.code, snapshot.status, snapshot.summary, ...snapshot.sections.map(sectionPlain), htmlToPlain(snapshot.body)].join("\n");
+}
+
+function sectionPlain(section: Section): string {
+  if (section.type === "heading" || section.type === "paragraph") return section.text;
+  if (section.type === "fields") return [section.title, ...section.items.map((item) => `${item.label}：${item.value}`)].join("\n");
+  if (section.type === "table") return [section.title, section.columns.join(" | "), ...section.rows.map((row) => row.join(" | "))].join("\n");
+  if (section.type === "checklist") return [section.title, ...section.items].join("\n");
+  return [section.title, ...section.roles].join("\n");
+}
+
+async function exportFilled(template: TemplateRecord, values: Record<string, string>, blanks: string[], format: "docx" | "pdf") {
+  const missing = blanks.filter((blank) => !values[blank]?.trim());
+  if (missing.length > 0) {
+    toast.error(`还有必填空位没有填：${missing.slice(0, 4).join("、")}`);
+    return;
+  }
+  await downloadDraft(filledInput(template, values), format);
+}
+
+function filledInput(template: TemplateRecord, values: Record<string, string>): TemplateInput {
+  const swap = (text: string) => Object.entries(values).reduce((next, [blank, value]) => (value ? next.split(blank).join(value) : next), text);
+  return {
+    ...template,
+    name: swap(template.name),
+    summary: swap(template.summary),
+    usageNotes: swap(template.usageNotes),
+    body: swap(template.body),
+    sections: template.sections.map((section) => {
+      if (section.type === "heading" || section.type === "paragraph") return { ...section, text: swap(section.text) };
+      if (section.type === "fields") return { ...section, items: section.items.map((item) => ({ ...item, label: swap(item.label), value: swap(item.value) })) };
+      if (section.type === "table") {
+        return { ...section, columns: section.columns.map(swap), rows: section.rows.map((row) => row.map(swap)) };
+      }
+      if (section.type === "checklist") return { ...section, items: section.items.map(swap) };
+      return { ...section, roles: section.roles.map(swap) };
+    }),
+  };
 }
 
 function applyFill(template: TemplateRecord, values: Record<string, string>): string {

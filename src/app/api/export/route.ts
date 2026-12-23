@@ -1,6 +1,7 @@
 import { rejectCrossSite } from "@/lib/csrf";
 import { downloadName, templateMarkdown } from "@/lib/document";
 import { templateDocx } from "@/lib/export-docx";
+import { templatePdf } from "@/lib/export-pdf";
 import { templateXlsx } from "@/lib/export-xlsx";
 import type { TemplateInput, TemplateRecord } from "@/lib/types";
 
@@ -22,7 +23,10 @@ export async function POST(request: Request) {
     if (format === "xlsx") {
       return fileResponse(await templateXlsx(template), downloadName(template, "xlsx"), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
     }
-    return Response.json({ error: "只支持导出 Word、Markdown、Excel" }, { status: 400 });
+    if (format === "pdf") {
+      return fileResponse(await templatePdf(template), downloadName(template, "pdf"), "application/pdf");
+    }
+    return Response.json({ error: "只支持导出 Word、PDF、Markdown、Excel" }, { status: 400 });
   } catch (error) {
     const message = error instanceof Error ? error.message : "导出失败";
     return Response.json({ error: message }, { status: 400 });
@@ -41,6 +45,9 @@ function asRecord(input: TemplateInput): TemplateRecord {
     deletedAt: null,
     createdAt: now,
     updatedAt: now,
+    checkedSource: input.checkedSource ?? "",
+    confirmedBy: input.confirmedBy ?? "",
+    confirmedAt: input.confirmedAt ?? null,
   };
 }
 

@@ -3,6 +3,7 @@ import path from "node:path";
 import PDFDocument from "pdfkit";
 import { htmlToBlocks, htmlToPlain } from "@/lib/html";
 import { getImage, imageIdFromSrc, imageSize } from "@/lib/images";
+import { usageNotice } from "@/lib/notice";
 import type { Section, TemplateRecord } from "@/lib/types";
 
 async function fontBytes(): Promise<Buffer> {
@@ -61,6 +62,12 @@ export async function templatePdf(template: TemplateRecord): Promise<Buffer> {
   doc.moveDown(0.3);
   doc.fontSize(10).fillColor("#555555").text(`${template.code}${template.version ? ` · ${template.version}` : ""} · ${template.status}`);
   doc.fillColor("#000000");
+  const notice = usageNotice(template.status);
+  if (notice) {
+    doc.moveDown(0.3);
+    doc.fontSize(11).fillColor("#9A3412").text(notice);
+    doc.fillColor("#000000");
+  }
   if (template.summary) {
     doc.moveDown(0.6);
     doc.fontSize(11).text(template.summary);

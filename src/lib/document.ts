@@ -1,5 +1,6 @@
 import type { Section, TemplateRecord } from "@/lib/types";
 import { htmlToMarkdown, htmlToPlain } from "@/lib/html";
+import { usageNotice } from "@/lib/notice";
 
 export function sectionMarkdown(section: Section): string {
   if (section.type === "heading") return `## ${section.text}`;
@@ -35,6 +36,7 @@ export function templateMarkdown(template: TemplateRecord): string {
     "",
     `# ${template.name}`,
     "",
+    ...(usageNotice(template.status) ? [usageNotice(template.status), ""] : []),
     template.summary,
     "",
     "## 使用说明",

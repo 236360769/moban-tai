@@ -47,7 +47,17 @@ const WrappedImage = Image.extend({
   },
 });
 
-export function RichEditor({ value, onChange }: { value: string; onChange: (html: string) => void }) {
+export function RichEditor({
+  value,
+  onChange,
+  insertHtml,
+  insertKey,
+}: {
+  value: string;
+  onChange: (html: string) => void;
+  insertHtml?: string;
+  insertKey?: number;
+}) {
   const fileRef = useRef<HTMLInputElement>(null);
   const editor = useEditor({
     immediatelyRender: false,
@@ -80,6 +90,11 @@ export function RichEditor({ value, onChange }: { value: string; onChange: (html
     const stop = bindFreeDrag(editor);
     return stop;
   }, [editor]);
+
+  useEffect(() => {
+    if (!editor || !insertHtml || !insertKey) return;
+    editor.chain().focus().insertContent(insertHtml).run();
+  }, [editor, insertHtml, insertKey]);
 
   if (!editor) return <p className="text-sm text-muted-foreground">正在打开正文编辑器…</p>;
 

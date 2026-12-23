@@ -40,6 +40,11 @@ export function escapeHtml(value: string): string {
 }
 
 function plainLineHtml(line: string, index: number): string {
+  const markdownHeading = /^(#{1,3})\s+(.+)$/.exec(line);
+  if (markdownHeading) {
+    const tag = markdownHeading[1].length === 1 ? "h1" : markdownHeading[1].length === 2 ? "h2" : "h3";
+    return `<${tag}>${escapeHtml(markdownHeading[2])}</${tag}>`;
+  }
   const text = escapeHtml(line);
   if (index === 0 && line.length <= 40 && !/[：:。；;]/.test(line)) return `<h1 style="text-align: center">${text}</h1>`;
   if (/^第[一二三四五六七八九十百千零〇]+条\s+[^0-9]/.test(line) && line.length <= 40) return `<h2>${text}</h2>`;

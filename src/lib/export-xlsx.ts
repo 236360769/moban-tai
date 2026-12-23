@@ -1,4 +1,5 @@
 import { htmlToBlocks, htmlToPlain } from "@/lib/html";
+import { usageNotice } from "@/lib/notice";
 import type { TemplateInput } from "@/lib/types";
 
 type Sheet = { name: string; rows: string[][] };
@@ -22,6 +23,7 @@ function recognizeSheets(template: TemplateInput): Sheet[] {
         ["阶段", template.stage],
         ["专业", template.specialty],
         ["状态", template.status],
+        ["套用提示", usageNotice(template.status) || "现行模板，套用前仍须按当次项目核对"],
         ["摘要", template.summary],
         ["使用说明", template.usageNotes],
         ["来源", template.sourceNote],

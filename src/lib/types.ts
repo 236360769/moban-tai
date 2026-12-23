@@ -35,6 +35,28 @@ export type TemplateRecord = {
   deletedAt: string | null;
   createdAt: string;
   updatedAt: string;
+  checkedSource: string;
+  confirmedBy: string;
+  confirmedAt: string | null;
+};
+
+export type ClauseRecord = {
+  id: string;
+  code: string;
+  title: string;
+  body: string;
+  specialty: string;
+  mandatory: boolean;
+  updatedAt: string;
+};
+
+export type ClauseUse = {
+  clauseId: string;
+  title: string;
+  insertedText: string;
+  stale: boolean;
+  mandatory: boolean;
+  specialty: string;
 };
 
 export type TemplateInput = {
@@ -50,6 +72,10 @@ export type TemplateInput = {
   sourceNote: string;
   sections: Section[];
   body: string;
+  checkedSource?: string;
+  confirmedBy?: string;
+  confirmedAt?: string | null;
+  clauseIds?: string[];
 };
 
 export type RevisionRecord = {

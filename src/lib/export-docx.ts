@@ -18,6 +18,7 @@ import {
 } from "docx";
 import { htmlToBlocks, type TextRun as Run } from "@/lib/html";
 import { getImage, imageIdFromSrc, imageSize } from "@/lib/images";
+import { usageNotice } from "@/lib/notice";
 import type { Section, TemplateRecord } from "@/lib/types";
 
 function align(value?: string) {
@@ -157,6 +158,10 @@ export async function templateDocx(template: TemplateRecord): Promise<Buffer> {
       ],
     }),
   ];
+  const notice = usageNotice(template.status);
+  if (notice) {
+    children.push(new Paragraph({ children: [new TextRun({ text: notice, bold: true, font: "宋体", size: 24, color: "9A3412" })] }));
+  }
   if (template.summary) children.push(new Paragraph({ children: [new TextRun({ text: template.summary, font: "宋体", size: 24 })] }));
   for (const section of template.sections) children.push(...sectionBlocks(section));
   children.push(new Paragraph({ heading: HeadingLevel.HEADING_2, children: [new TextRun({ text: "正文", bold: true, font: "宋体" })] }));
