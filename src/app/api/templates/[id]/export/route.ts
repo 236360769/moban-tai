@@ -16,22 +16,26 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
   const blocked = await formalBlock(template);
   if (blocked) return Response.json({ error: blocked }, { status: 409 });
 
-  if (format === "md") {
-    return fileResponse(templateMarkdown(template), downloadName(template, "md"), "text/markdown; charset=utf-8");
+  try {
+    if (format === "md") {
+      return fileResponse(templateMarkdown(template), downloadName(template, "md"), "text/markdown; charset=utf-8");
+    }
+    if (format === "docx") {
+      const buffer = await templateDocx(template);
+      return fileResponse(buffer, downloadName(template, "docx"), "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
+    }
+    if (format === "pdf") {
+      const buffer = await templatePdf(template);
+      return fileResponse(buffer, downloadName(template, "pdf"), "application/pdf");
+    }
+    if (format === "xlsx") {
+      const buffer = await templateXlsx(template);
+      return fileResponse(buffer, downloadName(template, "xlsx"), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+    }
+    return Response.json({ error: "只支持导出 md、docx、pdf、xlsx" }, { status: 400 });
+  } catch {
+    return Response.json({ error: "这份模板暂时无法导出，请检查格式段落后再试。" }, { status: 400 });
   }
-  if (format === "docx") {
-    const buffer = await templateDocx(template);
-    return fileResponse(buffer, downloadName(template, "docx"), "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
-  }
-  if (format === "pdf") {
-    const buffer = await templatePdf(template);
-    return fileResponse(buffer, downloadName(template, "pdf"), "application/pdf");
-  }
-  if (format === "xlsx") {
-    const buffer = await templateXlsx(template);
-    return fileResponse(buffer, downloadName(template, "xlsx"), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
-  }
-  return Response.json({ error: "只支持导出 md、docx、pdf、xlsx" }, { status: 400 });
 }
 
 function fileResponse(body: string | Buffer, filename: string, type: string) {

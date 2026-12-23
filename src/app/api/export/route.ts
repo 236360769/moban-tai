@@ -5,7 +5,7 @@ import { templatePdf } from "@/lib/export-pdf";
 import { templateXlsx } from "@/lib/export-xlsx";
 import { formalBlock } from "@/lib/formal";
 import { recordFill } from "@/lib/fills";
-import { getTemplate } from "@/lib/store";
+import { cleanTemplate, getTemplate } from "@/lib/store";
 import type { TemplateInput, TemplateRecord } from "@/lib/types";
 
 import { requireViewer, viewerLabel } from "@/lib/viewer";
@@ -34,7 +34,9 @@ export async function POST(request: Request) {
       const blocked = await formalBlock(source);
       if (blocked) return Response.json({ error: blocked }, { status: 409 });
     }
-    const template = asRecord(input);
+    const prepared = cleanTemplate(input);
+    prepared.status = source ? source.status : prepared.status === "现行" ? "待核" : prepared.status;
+    const template = asRecord(prepared);
     const file =
       format === "md"
         ? fileResponse(templateMarkdown(template), downloadName(template, "md"), "text/markdown; charset=utf-8")

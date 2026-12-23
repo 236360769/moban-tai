@@ -6,18 +6,21 @@ export function sectionMarkdown(section: Section): string {
   if (section.type === "heading") return `## ${section.text}`;
   if (section.type === "paragraph") return section.text;
   if (section.type === "fields") {
-    return [`### ${section.title}`, ...section.items.map((item) => `- ${item.label}：${item.value}`)].join("\n");
+    const items = section.items ?? [];
+    return [`### ${section.title}`, ...items.map((item) => `- ${item.label}：${item.value}`)].join("\n");
   }
   if (section.type === "table") {
-    const header = `| ${section.columns.join(" | ")} |`;
-    const split = `| ${section.columns.map(() => "---").join(" | ")} |`;
-    const rows = section.rows.map((row) => `| ${section.columns.map((_, index) => row[index] ?? "").join(" | ")} |`);
+    const columns = section.columns ?? [];
+    if (columns.length === 0) return `### ${section.title || "表格"}\n\n（表格没有列）`;
+    const header = `| ${columns.join(" | ")} |`;
+    const split = `| ${columns.map(() => "---").join(" | ")} |`;
+    const rows = (section.rows ?? []).map((row) => `| ${columns.map((_, index) => row?.[index] ?? "").join(" | ")} |`);
     return [`### ${section.title}`, header, split, ...rows].join("\n");
   }
   if (section.type === "checklist") {
-    return [`### ${section.title}`, ...section.items.map((item) => `- [ ] ${item}`)].join("\n");
+    return [`### ${section.title}`, ...(section.items ?? []).map((item) => `- [ ] ${item}`)].join("\n");
   }
-  return [`### ${section.title}`, ...section.roles.map((role) => `- ${role}：`)].join("\n");
+  return [`### ${section.title}`, ...(section.roles ?? []).map((role) => `- ${role}：`)].join("\n");
 }
 
 export function templateMarkdown(template: TemplateRecord): string {

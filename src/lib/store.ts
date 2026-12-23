@@ -118,7 +118,62 @@ export async function getTemplate(id: string): Promise<TemplateRecord | null> {
   return rows[0] ? mapRow(rows[0]) : null;
 }
 
-function clean(input: TemplateInput): TemplateInput {
+function text(value: unknown, max = 4000): string {
+  return String(value ?? "").slice(0, max);
+}
+
+function cleanSections(value: unknown): Section[] {
+  if (!Array.isArray(value)) throw new Error("格式段落不正确");
+  if (value.length > 200) throw new Error("格式段落过多");
+  const sections: Section[] = value.map((item, index) => {
+    if (!item || typeof item !== "object") throw new Error("格式段落不正确");
+    const section = item as Record<string, unknown>;
+    const id = text(section.id, 80) || `s${index + 1}`;
+    if (section.type === "heading" || section.type === "paragraph") {
+      return { id, type: section.type, text: text(section.text) };
+    }
+    if (section.type === "fields") {
+      const items = Array.isArray(section.items) ? section.items.slice(0, 80) : [];
+      return {
+        id,
+        type: "fields",
+        title: text(section.title, 80),
+        items: items.map((field) => {
+          const row = field && typeof field === "object" ? (field as Record<string, unknown>) : {};
+          return { label: text(row.label, 80), value: text(row.value) };
+        }),
+      };
+    }
+    if (section.type === "table") {
+      const columns = Array.isArray(section.columns) ? section.columns.slice(0, 20).map((column) => text(column, 80)) : [];
+      if (columns.length === 0) throw new Error("表格至少要有一列");
+      const rows = Array.isArray(section.rows) ? section.rows.slice(0, 200) : [];
+      return {
+        id,
+        type: "table",
+        title: text(section.title, 80),
+        columns,
+        rows: rows.map((row) => {
+          const cells = Array.isArray(row) ? row : [];
+          return columns.map((_, cellIndex) => text(cells[cellIndex]));
+        }),
+      };
+    }
+    if (section.type === "checklist") {
+      const items = Array.isArray(section.items) ? section.items.slice(0, 80).map((entry) => text(entry)) : [];
+      return { id, type: "checklist", title: text(section.title, 80), items };
+    }
+    if (section.type === "signoff") {
+      const roles = Array.isArray(section.roles) ? section.roles.slice(0, 20).map((role) => text(role, 40)).filter(Boolean) : [];
+      return { id, type: "signoff", title: text(section.title, 80), roles: roles.length > 0 ? roles : ["经办"] };
+    }
+    throw new Error("格式段落类型不正确");
+  });
+  if (JSON.stringify(sections).length > 200_000) throw new Error("格式段落过长");
+  return sections;
+}
+
+export function cleanTemplate(input: TemplateInput): TemplateInput {
   const name = input.name.trim();
   const code = input.code.trim();
   if (!name || name.length > 200) throw new Error("模板名称不能为空，且不超过 200 字");
@@ -126,7 +181,7 @@ function clean(input: TemplateInput): TemplateInput {
   const rawBody = input.body ?? "";
   if (rawBody.length > 200_000) throw new Error("正文过长");
   const body = looksLikeHtml(rawBody) ? sanitizeHtml(rawBody) : rawBody;
-  if (!Array.isArray(input.sections) || input.sections.length > 200) throw new Error("格式段落过多");
+  const sections = cleanSections(input.sections);
   return {
     code,
     name,
@@ -138,7 +193,7 @@ function clean(input: TemplateInput): TemplateInput {
     summary: (input.summary ?? "").trim().slice(0, 2000),
     usageNotes: (input.usageNotes ?? "").trim().slice(0, 4000),
     sourceNote: (input.sourceNote ?? "").trim().slice(0, 1000),
-    sections: input.sections,
+    sections,
     body,
     checkedSource: (input.checkedSource ?? "").trim().slice(0, 300),
     confirmedBy: (input.confirmedBy ?? "").trim().slice(0, 80),
@@ -186,7 +241,7 @@ function contentChanged(current: TemplateRecord, data: TemplateInput): boolean {
 
 export async function createTemplate(input: TemplateInput): Promise<TemplateRecord> {
   await ensureSeed();
-  const data = clean(input);
+  const data = cleanTemplate(input);
   const confirm = pendingConfirmation(data);
   const id = randomUUID();
   await sql(
@@ -222,7 +277,7 @@ export async function createTemplate(input: TemplateInput): Promise<TemplateReco
 export async function updateTemplate(id: string, input: TemplateInput, note: string): Promise<TemplateRecord> {
   const current = await getTemplate(id);
   if (!current || current.deletedAt) throw new Error("模板不存在");
-  const data = clean(input);
+  const data = cleanTemplate(input);
   let changed = contentChanged(current, data);
   if (!changed && data.clauseIds) {
     const { listClauseUses } = await import("@/lib/clauses");

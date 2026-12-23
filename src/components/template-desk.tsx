@@ -285,6 +285,10 @@ export function TemplateDesk() {
     setEditing(true);
     setDraft(emptyDraft());
     setSelectedId(null);
+    setQuery("");
+    setCategory("全部");
+    setStage("全部");
+    setStatus("全部");
     setView("library");
     setClauseOpen(false);
     setSyncOpen(false);
@@ -619,8 +623,9 @@ export function TemplateDesk() {
                     <Badge className={statusClass(selected.status)}>{selected.status}</Badge>
                   </div>
                   <p className="mt-1 text-sm text-muted-foreground">
-                    {selected.code}
-                    {selected.version ? ` · ${selected.version}` : ""} · {selected.category} · {selected.stage} · {selected.specialty}
+                    {selected.version?.startsWith(`${selected.code} ·`) ? selected.version : [selected.code, selected.version].filter(Boolean).join(" · ")}
+                    {" · "}
+                    {selected.category} · {selected.stage} · {selected.specialty}
                   </p>
                 </div>
                 <div className="flex shrink-0 flex-wrap gap-2 md:flex-nowrap">
@@ -748,7 +753,13 @@ export function TemplateDesk() {
                   {fills.map((item) => (
                     <li key={item.id}>
                       {new Date(item.createdAt).toLocaleString("zh-CN", { timeZone: "Asia/Shanghai" })} · {item.filledBy} · {item.templateCode}
-                      {item.templateVersion ? ` · ${item.templateVersion}` : ""} · {item.format === "pdf" ? "PDF" : "Word"}
+                      {item.templateVersion && item.templateVersion !== item.templateCode && !item.templateVersion.startsWith(`${item.templateCode} ·`)
+                        ? ` · ${item.templateVersion}`
+                        : item.templateVersion.startsWith(`${item.templateCode} ·`)
+                          ? ` · ${item.templateVersion.slice(item.templateCode.length + 3)}`
+                          : ""}
+                      {" · "}
+                      {item.format === "pdf" ? "PDF" : item.format === "md" ? "Markdown" : item.format === "xlsx" ? "Excel" : "Word"}
                     </li>
                   ))}
                 </ul>
@@ -866,7 +877,7 @@ function SectionView({ section }: { section: Section }) {
       <div>
         {section.title ? <h4 className="mb-2 font-medium">{section.title}</h4> : null}
         <dl className="grid gap-2 md:grid-cols-2">
-          {section.items.map((item, index) => (
+          {(section.items ?? []).map((item, index) => (
             <div key={`${item.label}-${index}`} className="rounded-md border px-3 py-2">
               <dt className="text-xs text-muted-foreground">{item.label}</dt>
               <dd className="text-sm">{item.value || "　"}</dd>
@@ -883,7 +894,7 @@ function SectionView({ section }: { section: Section }) {
         <table className="w-full min-w-[480px] border-collapse text-sm">
           <thead>
             <tr>
-              {section.columns.map((column) => (
+              {(section.columns ?? []).map((column) => (
                 <th key={column} className="border bg-teal-700 px-2 py-2 text-left font-medium text-white">
                   {column}
                 </th>
@@ -891,9 +902,9 @@ function SectionView({ section }: { section: Section }) {
             </tr>
           </thead>
           <tbody>
-            {section.rows.map((row, rowIndex) => (
+            {(section.rows ?? []).map((row, rowIndex) => (
               <tr key={rowIndex}>
-                {section.columns.map((_, colIndex) => (
+                {(section.columns ?? []).map((_, colIndex) => (
                   <td key={colIndex} className="border px-2 py-2 align-top">
                     {row[colIndex] || "　"}
                   </td>
@@ -910,7 +921,7 @@ function SectionView({ section }: { section: Section }) {
       <div>
         {section.title ? <h4 className="mb-2 font-medium">{section.title}</h4> : null}
         <ul className="space-y-1 text-sm">
-          {section.items.map((item) => (
+          {(section.items ?? []).map((item) => (
             <li key={item}>☐ {item}</li>
           ))}
         </ul>
@@ -1273,7 +1284,7 @@ function Field({ label, value, onChange }: { label: string; value: string; onCha
 function FillPanel({ template, onClose, onExported }: { template: TemplateRecord; onClose: () => void; onExported: () => void }) {
   const blanks = useMemo(() => collectBlanks(template), [template]);
   const [values, setValues] = useState<Record<string, string>>({});
-  const filled = useMemo(() => applyFill(template, values), [template, values]);
+  const filled = useMemo(() => applyFill(template, blanks, values), [template, blanks, values]);
 
   return (
     <div className="rounded-xl border bg-muted/30 p-4">
@@ -1282,11 +1293,12 @@ function FillPanel({ template, onClose, onExported }: { template: TemplateRecord
         <Button variant="ghost" size="sm" onClick={onClose}>关闭</Button>
       </div>
       {blanks.length === 0 ? <p className="text-sm text-muted-foreground">这份模板没有识别到待填空位。仍可复制下方全文。</p> : null}
-      <div className="grid gap-2 md:grid-cols-2">
-        {blanks.map((blank) => (
-          <label key={blank} className="grid gap-1 text-sm">
-            <span className="text-muted-foreground">{blank}</span>
-            <Input value={values[blank] ?? ""} onChange={(e) => setValues({ ...values, [blank]: e.target.value })} />
+      {blanks.length > 200 ? <p className="text-sm text-destructive">待填空位超过 200 个，请先在正文里减少占位，再填写。</p> : null}
+      <div className="grid max-h-80 gap-2 overflow-auto md:grid-cols-2">
+        {blanks.slice(0, 200).map((blank) => (
+          <label key={blank.key} className="grid gap-1 text-sm">
+            <span className="text-muted-foreground">{blank.label}</span>
+            <Input value={values[blank.key] ?? ""} onChange={(e) => setValues({ ...values, [blank.key]: e.target.value })} />
           </label>
         ))}
       </div>
@@ -1308,11 +1320,163 @@ function FillPanel({ template, onClose, onExported }: { template: TemplateRecord
   );
 }
 
-function collectBlanks(template: TemplateRecord): string[] {
-  const text = `${JSON.stringify(template.sections)}\n${template.body}`;
-  const found = new Set<string>();
-  for (const match of text.matchAll(/【[^】]{0,40}】|_{2,}|待填/g)) found.add(match[0]);
-  return [...found].slice(0, 40);
+type BlankHit = { key: string; token: string; label: string; path: string; start: number };
+
+const BLANK_PATTERN = /【[^】]{0,40}】|_{2,}|(?<!空白)待填/g;
+
+function isNoteBlank(source: string, start: number, token: string): boolean {
+  const after = source.slice(start + token.length, start + token.length + 8);
+  const line = source.slice(source.lastIndexOf("\n", start - 1) + 1, source.indexOf("\n", start) === -1 ? undefined : source.indexOf("\n", start));
+  return /^为(签约|必填|勾选)/.test(after.trim()) || (line.includes("为勾选项") && line.includes("必填"));
+}
+
+function isBlankOnlyLine(line: string): boolean {
+  return /_{2,}/.test(line) && line.replace(/_{2,}|[tTmM吨米台\s]/g, "") === "";
+}
+
+function tableBlankLabel(source: string, start: number): string | null {
+  const lineStart = source.lastIndexOf("\n", start - 1) + 1;
+  const nextBreak = source.indexOf("\n", start);
+  const line = source.slice(lineStart, nextBreak === -1 ? source.length : nextBreak);
+  const unitOnly = isBlankOnlyLine(line) || /^_{2,}\s*[tTmM吨米台]$/.test(line.trim());
+  if (!unitOnly && !/^_{2,}.*汽车吊/.test(line.trim())) return null;
+  if (/汽车吊/.test(line)) return "设备型号";
+  const lines = source.slice(0, lineStart).split("\n");
+  let index = lines.length - 1;
+  while (index >= 0 && lines[index].trim() === "") index -= 1;
+  let column = 0;
+  let row = "";
+  while (index >= 0) {
+    const text = lines[index].trim();
+    if (isBlankOnlyLine(text)) {
+      column += 1;
+      index -= 1;
+      continue;
+    }
+    if (/^\d+$/.test(text)) {
+      row = text;
+      index -= 1;
+      break;
+    }
+    break;
+  }
+  if (!row) {
+    const header = index >= 0 ? lines[index].trim() : "";
+    if (header && header.length <= 22 && !/[。；：:]/.test(header) && !/_{2,}/.test(header)) return header;
+    return null;
+  }
+  while (index >= 0) {
+    const text = lines[index].trim();
+    if (!text || isBlankOnlyLine(text) || /^\d+$/.test(text)) {
+      index -= 1;
+      continue;
+    }
+    break;
+  }
+  const headers: string[] = [];
+  while (index >= 0) {
+    const text = lines[index].trim();
+    if (!text || text.startsWith("附件") || /[。；：:]/.test(text) || text.length > 24 || /_{2,}/.test(text)) break;
+    headers.unshift(text);
+    index -= 1;
+  }
+  const header = headers[headers[0] === "序号" ? column + 1 : column];
+  return header ? `第${row}行 ${header}` : null;
+}
+
+function blankLabel(source: string, start: number, token: string, index: number): string {
+  if (token.startsWith("【") && token.endsWith("】")) return token.slice(1, -1);
+  const tableLabel = tableBlankLabel(source, start);
+  if (tableLabel) return tableLabel;
+  const lineStart = source.lastIndexOf("\n", start - 1) + 1;
+  const currentLine = source.slice(lineStart, source.indexOf("\n", start) === -1 ? source.length : source.indexOf("\n", start));
+  const previousLine = source.slice(0, lineStart).split("\n").map((line) => line.trim()).filter(Boolean).pop() ?? "";
+  if (isBlankOnlyLine(currentLine) && /汽车吊/.test(previousLine)) return "单价";
+  const before = source.slice(0, start).replace(/<[^>]+>/g, " ");
+  const after = source.slice(start + token.length).replace(/<[^>]+>/g, " ");
+  const lineBefore = (before.split(/\n/).pop() ?? "").trim();
+  const lineAfter = (after.split(/\n/)[0] ?? "").trim();
+  const colonLabel = lineBefore.replace(/[：:\s]+$/g, "").trim();
+  if (/[：:]$/.test(lineBefore) && colonLabel) return colonLabel.slice(-22);
+  if (!lineBefore) {
+    const previous = before
+      .split(/\n/)
+      .map((line) => line.trim())
+      .filter(Boolean)
+      .pop();
+    if (previous && !/[_【]/.test(previous)) return previous.slice(-22);
+  }
+  const left = colonLabel.slice(-8);
+  const right = lineAfter.replace(/^[，。；、\s]+/, "").slice(0, 6);
+  const snippet = `${left}${left && right ? "…" : ""}${right}`.trim();
+  return snippet || `空位 ${index}`;
+}
+
+function eachTemplateText(template: TemplateRecord, visit: (path: string, text: string) => void) {
+  visit("name", template.name);
+  visit("summary", template.summary);
+  visit("usageNotes", template.usageNotes);
+  template.sections.forEach((section, sectionIndex) => {
+    if (section.type === "heading" || section.type === "paragraph") visit(`s${sectionIndex}:text`, section.text);
+    if (section.type === "fields") {
+      visit(`s${sectionIndex}:title`, section.title);
+      (section.items ?? []).forEach((item, itemIndex) => {
+        visit(`s${sectionIndex}:f${itemIndex}:label`, item.label);
+        visit(`s${sectionIndex}:f${itemIndex}:value`, item.value);
+      });
+    }
+    if (section.type === "table") {
+      visit(`s${sectionIndex}:title`, section.title);
+      (section.columns ?? []).forEach((column, columnIndex) => visit(`s${sectionIndex}:c${columnIndex}`, column));
+      (section.rows ?? []).forEach((row, rowIndex) => {
+        (row ?? []).forEach((cell, cellIndex) => visit(`s${sectionIndex}:r${rowIndex}:c${cellIndex}`, cell));
+      });
+    }
+    if (section.type === "checklist") {
+      visit(`s${sectionIndex}:title`, section.title);
+      (section.items ?? []).forEach((item, itemIndex) => visit(`s${sectionIndex}:i${itemIndex}`, item));
+    }
+    if (section.type === "signoff") {
+      visit(`s${sectionIndex}:title`, section.title);
+      (section.roles ?? []).forEach((role, roleIndex) => visit(`s${sectionIndex}:role${roleIndex}`, role));
+    }
+  });
+  visit("body", template.body);
+}
+
+function collectBlanks(template: TemplateRecord): BlankHit[] {
+  const hits: BlankHit[] = [];
+  const seen = new Map<string, number>();
+  eachTemplateText(template, (path, text) => {
+    for (const match of text.matchAll(BLANK_PATTERN)) {
+      const token = match[0];
+      const start = match.index ?? 0;
+      if (isNoteBlank(text, start, token)) continue;
+      const base = blankLabel(text, start, token, hits.length + 1);
+      const count = (seen.get(base) ?? 0) + 1;
+      seen.set(base, count);
+      hits.push({
+        key: `${path}:${start}`,
+        token,
+        label: count > 1 ? `${base}（${count}）` : base,
+        path,
+        start,
+      });
+    }
+  });
+  return hits;
+}
+
+function replaceHits(text: string, path: string, hits: BlankHit[], values: Record<string, string>): string {
+  const mine = hits.filter((hit) => hit.path === path).sort((a, b) => b.start - a.start);
+  let next = text;
+  for (const hit of mine) {
+    const value = values[hit.key]?.trim();
+    if (!value) continue;
+    if (next.slice(hit.start, hit.start + hit.token.length) !== hit.token) continue;
+    next = `${next.slice(0, hit.start)}${value}${next.slice(hit.start + hit.token.length)}`;
+  }
+  return next;
 }
 
 function RevisionCompare({ current, revision }: { current: TemplateRecord; revision: RevisionRecord | null }) {
@@ -1348,55 +1512,83 @@ function revisionText(snapshot: TemplateInput): string {
 
 function sectionPlain(section: Section): string {
   if (section.type === "heading" || section.type === "paragraph") return section.text;
-  if (section.type === "fields") return [section.title, ...section.items.map((item) => `${item.label}：${item.value}`)].join("\n");
-  if (section.type === "table") return [section.title, section.columns.join(" | "), ...section.rows.map((row) => row.join(" | "))].join("\n");
-  if (section.type === "checklist") return [section.title, ...section.items].join("\n");
-  return [section.title, ...section.roles].join("\n");
+  if (section.type === "fields") return [section.title, ...(section.items ?? []).map((item) => `${item.label}：${item.value}`)].join("\n");
+  if (section.type === "table") return [section.title, (section.columns ?? []).join(" | "), ...(section.rows ?? []).map((row) => (row ?? []).join(" | "))].join("\n");
+  if (section.type === "checklist") return [section.title, ...(section.items ?? [])].join("\n");
+  return [section.title, ...(section.roles ?? [])].join("\n");
 }
 
 async function exportFilled(
   template: TemplateRecord,
   values: Record<string, string>,
-  blanks: string[],
+  blanks: BlankHit[],
   format: "docx" | "pdf",
   onExported: () => void,
 ) {
-  const missing = blanks.filter((blank) => !values[blank]?.trim());
-  if (missing.length > 0) {
-    toast.error(`还有必填空位没有填：${missing.slice(0, 4).join("、")}`);
+  if (blanks.length > 200) {
+    toast.error("待填空位超过 200 个，请先在正文里减少占位，再填写。");
     return;
   }
-  const ok = await downloadDraft(filledInput(template, values), format, { id: template.id, filled: true });
+  const missing = blanks.filter((blank) => !values[blank.key]?.trim());
+  if (missing.length > 0) {
+    toast.error(`还有 ${missing.length} 个必填空位没有填：${missing.slice(0, 4).map((blank) => blank.label).join("、")}`);
+    return;
+  }
+  const ok = await downloadDraft(filledInput(template, blanks, values), format, { id: template.id, filled: true });
   if (ok) onExported();
 }
 
-function filledInput(template: TemplateRecord, values: Record<string, string>): TemplateInput {
-  const swap = (text: string) => Object.entries(values).reduce((next, [blank, value]) => (value ? next.split(blank).join(value) : next), text);
+function filledInput(template: TemplateRecord, blanks: BlankHit[], values: Record<string, string>): TemplateInput {
+  const swap = (path: string, text: string) => replaceHits(text, path, blanks, values);
   return {
     ...template,
-    name: swap(template.name),
-    summary: swap(template.summary),
-    usageNotes: swap(template.usageNotes),
-    body: swap(template.body),
-    sections: template.sections.map((section) => {
-      if (section.type === "heading" || section.type === "paragraph") return { ...section, text: swap(section.text) };
-      if (section.type === "fields") return { ...section, items: section.items.map((item) => ({ ...item, label: swap(item.label), value: swap(item.value) })) };
-      if (section.type === "table") {
-        return { ...section, columns: section.columns.map(swap), rows: section.rows.map((row) => row.map(swap)) };
+    name: swap("name", template.name),
+    summary: swap("summary", template.summary),
+    usageNotes: swap("usageNotes", template.usageNotes),
+    body: swap("body", template.body),
+    sections: template.sections.map((section, sectionIndex) => {
+      if (section.type === "heading" || section.type === "paragraph") {
+        return { ...section, text: swap(`s${sectionIndex}:text`, section.text) };
       }
-      if (section.type === "checklist") return { ...section, items: section.items.map(swap) };
-      return { ...section, roles: section.roles.map(swap) };
+      if (section.type === "fields") {
+        return {
+          ...section,
+          title: swap(`s${sectionIndex}:title`, section.title),
+          items: (section.items ?? []).map((item, itemIndex) => ({
+            ...item,
+            label: swap(`s${sectionIndex}:f${itemIndex}:label`, item.label),
+            value: swap(`s${sectionIndex}:f${itemIndex}:value`, item.value),
+          })),
+        };
+      }
+      if (section.type === "table") {
+        return {
+          ...section,
+          title: swap(`s${sectionIndex}:title`, section.title),
+          columns: (section.columns ?? []).map((column, columnIndex) => swap(`s${sectionIndex}:c${columnIndex}`, column)),
+          rows: (section.rows ?? []).map((row, rowIndex) =>
+            (row ?? []).map((cell, cellIndex) => swap(`s${sectionIndex}:r${rowIndex}:c${cellIndex}`, cell)),
+          ),
+        };
+      }
+      if (section.type === "checklist") {
+        return {
+          ...section,
+          title: swap(`s${sectionIndex}:title`, section.title),
+          items: (section.items ?? []).map((item, itemIndex) => swap(`s${sectionIndex}:i${itemIndex}`, item)),
+        };
+      }
+      return {
+        ...section,
+        title: swap(`s${sectionIndex}:title`, section.title),
+        roles: (section.roles ?? []).map((role, roleIndex) => swap(`s${sectionIndex}:role${roleIndex}`, role)),
+      };
     }),
   };
 }
 
-function applyFill(template: TemplateRecord, values: Record<string, string>): string {
-  let text = renderPlain(template);
-  for (const [blank, value] of Object.entries(values)) {
-    if (!value) continue;
-    text = text.split(blank).join(value);
-  }
-  return text;
+function applyFill(template: TemplateRecord, blanks: BlankHit[], values: Record<string, string>): string {
+  return renderPlain({ ...template, ...filledInput(template, blanks, values) });
 }
 
 function renderPlain(template: TemplateRecord): string {
