@@ -11,7 +11,7 @@
     "start": "next start",
     "lint": "eslint",
     "desktop:prepare": "node scripts/prepare-desktop.mjs",
-    "desktop:dist": "npm run build && npm run desktop:prepare && electron-builder --config electron-builder.yml",
+    "desktop:dist": "npm run build && npm run desktop:prepare && electron-builder --config electron-builder.yml --publish never",
     "desktop": "electron desktop/main.mjs"
   },
   "dependencies": {
