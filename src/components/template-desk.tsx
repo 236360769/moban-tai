@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { ClauseLibrary } from "@/components/clause-library";
+import { UpdateReminder } from "@/components/update-reminder";
 import { RichBody, RichEditor } from "@/components/rich-editor";
 import { diffLines } from "@/lib/diff";
 import { htmlToPlain } from "@/lib/html";
@@ -194,8 +195,6 @@ export function TemplateDesk() {
   const [syncNote, setSyncNote] = useState("");
   const [tokenConfigured, setTokenConfigured] = useState(false);
   const [pendingPurge, setPendingPurge] = useState<TemplateRecord | null>(null);
-  const [versionNote, setVersionNote] = useState("");
-  const [releaseUrl, setReleaseUrl] = useState("https://github.com/236360769/moban-tai/releases");
   const [syncSettings, setSyncSettings] = useState({
     githubOwner: "236360769",
     githubRepo: "agent-skills",
@@ -241,12 +240,6 @@ export function TemplateDesk() {
         setSyncSettings(result.settings);
       })
       .catch(() => setSyncNote("同步状态暂时读不到。模板仍可在本台保存。"));
-    void api<{ note: string; newer: boolean; releaseUrl: string }>("/api/version")
-      .then((result) => {
-        setReleaseUrl(result.releaseUrl);
-        if (result.newer) setVersionNote(result.note);
-      })
-      .catch(() => undefined);
     // The sync status arrives after mount, same as the initial library load.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -537,14 +530,7 @@ export function TemplateDesk() {
           <p className="hidden text-sm text-muted-foreground md:block">待核模板先对照原件，再拿去套用。</p>
         </div>
       </header>
-      {versionNote ? (
-        <p className="border-b bg-amber-50 px-4 py-2 text-sm text-amber-950 md:px-6">
-          {versionNote}{" "}
-          <a className="underline" href={releaseUrl} target="_blank" rel="noreferrer">
-            打开发布页
-          </a>
-        </p>
-      ) : null}
+      <UpdateReminder />
 
       <div className={`min-h-0 flex-1 ${!editing && (clauseOpen || syncOpen) ? "overflow-auto" : "overflow-hidden"}`}>
       {syncOpen ? (
