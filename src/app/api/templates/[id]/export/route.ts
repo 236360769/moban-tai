@@ -1,6 +1,7 @@
 import { downloadName, templateMarkdown } from "@/lib/document";
 import { templateDocx } from "@/lib/export-docx";
 import { templatePdf } from "@/lib/export-pdf";
+import { templateXlsx } from "@/lib/export-xlsx";
 import { getTemplate } from "@/lib/store";
 
 export async function GET(request: Request, context: { params: Promise<{ id: string }> }) {
@@ -20,7 +21,11 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
     const buffer = await templatePdf(template);
     return fileResponse(buffer, downloadName(template, "pdf"), "application/pdf");
   }
-  return Response.json({ error: "只支持导出 md、docx、pdf" }, { status: 400 });
+  if (format === "xlsx") {
+    const buffer = await templateXlsx(template);
+    return fileResponse(buffer, downloadName(template, "xlsx"), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+  }
+  return Response.json({ error: "只支持导出 md、docx、pdf、xlsx" }, { status: 400 });
 }
 
 function fileResponse(body: string | Buffer, filename: string, type: string) {

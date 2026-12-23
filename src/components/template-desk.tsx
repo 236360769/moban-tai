@@ -74,10 +74,32 @@ function statusClass(status: string) {
   return "bg-amber-600 text-white";
 }
 
-async function downloadExport(id: string, format: "docx" | "pdf" | "md") {
+async function downloadExport(id: string, format: "docx" | "pdf" | "md" | "xlsx") {
   const response = await fetch(`/api/templates/${id}/export?format=${format}`);
   if (!response.ok) {
     toast.error("导出失败");
+    return;
+  }
+  const blob = await response.blob();
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  const header = response.headers.get("content-disposition") ?? "";
+  const matched = /filename\*=UTF-8''([^;]+)/.exec(header);
+  link.href = url;
+  link.download = matched ? decodeURIComponent(matched[1]) : `template.${format}`;
+  link.click();
+  URL.revokeObjectURL(url);
+}
+
+async function downloadDraft(template: TemplateInput, format: "docx" | "md" | "xlsx") {
+  const response = await fetch("/api/export", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ format, template }),
+  });
+  if (!response.ok) {
+    const data = (await response.json().catch(() => ({}))) as { error?: string };
+    toast.error(data.error || "导出失败");
     return;
   }
   const blob = await response.blob();
@@ -497,6 +519,7 @@ export function TemplateDesk() {
                       </Button>
                       <Button variant="outline" onClick={() => downloadExport(selected.id, "pdf")}>PDF</Button>
                       <Button variant="outline" onClick={() => downloadExport(selected.id, "md")}>Markdown</Button>
+                      <Button variant="outline" onClick={() => downloadExport(selected.id, "xlsx")}>Excel</Button>
                       <Button variant="outline" onClick={() => setFillOpen(true)}>
                         填写一份
                       </Button>
@@ -773,13 +796,17 @@ function Editor({
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-xl font-semibold">{creating ? "新增模板" : "修改格式和内容"}</h2>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
+          <Button variant="outline" onClick={() => void downloadDraft(draft, "docx")}>导出 Word</Button>
+          <Button variant="outline" onClick={() => void downloadDraft(draft, "md")}>导出 Markdown</Button>
+          <Button variant="outline" onClick={() => void downloadDraft(draft, "xlsx")}>导出 Excel</Button>
           <Button variant="outline" onClick={onCancel}>
             取消
           </Button>
           <Button onClick={onSave}>保存</Button>
         </div>
       </div>
+      <p className="text-sm text-muted-foreground">导出前不用先保存。系统会自动识别标题、字段、表格、待填空位、正文和图片。</p>
       <div className="grid gap-3 md:grid-cols-2">
         <Field label="名称" value={draft.name} onChange={(name) => patch({ name })} />
         <Field label="编号" value={draft.code} onChange={(code) => patch({ code })} />

@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import PDFDocument from "pdfkit";
 import { htmlToBlocks, htmlToPlain } from "@/lib/html";
+import { getImage, imageIdFromSrc, imageSize } from "@/lib/images";
 import type { Section, TemplateRecord } from "@/lib/types";
 
 async function fontBytes(): Promise<Buffer> {
@@ -84,6 +85,16 @@ export async function templatePdf(template: TemplateRecord): Promise<Buffer> {
       });
     } else if (block.type === "quote") {
       doc.fontSize(11).fillColor("#333333").text(block.runs.map((run) => run.text).join(""), { indent: 16 });
+    } else if (block.type === "table") {
+      doc.fontSize(10);
+      for (const row of block.rows) {
+        doc.text(row.map((cell) => cell.text).join("    "));
+        for (const cell of row) {
+          for (const image of cell.images) await writeImage(doc, image.src, image.alt, image.width);
+        }
+      }
+    } else if (block.type === "image") {
+      await writeImage(doc, block.src, block.alt, block.width);
     } else {
       const text = block.runs.map((run) => run.text).join("");
       const size = block.runs.find((run) => run.fontSize)?.fontSize ?? 11;
@@ -92,6 +103,21 @@ export async function templatePdf(template: TemplateRecord): Promise<Buffer> {
   }
   doc.end();
   return done;
+}
+
+async function writeImage(doc: PDFKit.PDFDocument, src: string, alt: string, widthHint?: number) {
+  const id = imageIdFromSrc(src);
+  const image = id ? await getImage(id) : null;
+  if (!image) {
+    doc.fontSize(11).fillColor("#666666").text(alt || "（图片缺失）");
+    return;
+  }
+  const size = imageSize(image.bytes, image.mime);
+  const width = Math.min(widthHint ?? 420, 480);
+  const height = Math.max(1, Math.round((size.height / Math.max(size.width, 1)) * width));
+  if (doc.y + height > doc.page.height - 56) doc.addPage();
+  doc.image(image.bytes, { width, height });
+  doc.moveDown(0.4);
 }
 
 function align(value?: string): "left" | "center" | "right" | "justify" {

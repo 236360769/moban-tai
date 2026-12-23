@@ -16,6 +16,15 @@ const ALLOWED = new Set([
   "blockquote",
   "span",
   "div",
+  "table",
+  "thead",
+  "tbody",
+  "tr",
+  "th",
+  "td",
+  "colgroup",
+  "col",
+  "img",
 ]);
 
 export function looksLikeHtml(value: string): boolean {
@@ -63,9 +72,20 @@ function safeStyle(style: string): string {
     if (!key || !value) continue;
     if (key === "text-align" && /^(left|center|right|justify)$/.test(value)) kept.push(`text-align: ${value}`);
     if (key === "font-size" && /^\d{1,2}(\.\d+)?(px|pt)$/.test(value)) kept.push(`font-size: ${value}`);
-    if (key === "font-family" && /^[\w\s\u4e00-\u9fff",'-]{1,80}$/.test(value)) kept.push(`font-family: ${value}`);
+    if (key === "font-family" && /^[\w\s\u4e00-\u9fff-]{1,40}$/.test(value)) kept.push(`font-family: ${value}`);
   }
   return kept.join("; ");
+}
+
+function clampOffset(value: string): number {
+  const number = Number(value);
+  if (!Number.isInteger(number)) return 0;
+  return Math.min(640, Math.max(0, number));
+}
+
+function attr(rawAttrs: string, name: string): string {
+  const match = new RegExp(`${name}\\s*=\\s*("([^"]*)"|'([^']*)')`, "i").exec(rawAttrs);
+  return (match?.[2] ?? match?.[3] ?? "").trim();
 }
 
 export function sanitizeHtml(input: string): string {
@@ -79,12 +99,33 @@ export function sanitizeHtml(input: string): string {
     if (!ALLOWED.has(tag)) return "";
     if (closing) return `</${tag}>`;
     if (tag === "br") return "<br>";
+    if (tag === "img") {
+      const src = attr(rawAttrs, "src");
+      if (!/^\/api\/images\/[0-9a-f-]{36}$/i.test(src)) return "";
+      const alt = escapeHtml(attr(rawAttrs, "alt")).slice(0, 120);
+      const width = Number(attr(rawAttrs, "width"));
+      const height = Number(attr(rawAttrs, "height"));
+      const widthAttr = Number.isInteger(width) && width >= 40 && width <= 1200 ? ` width="${width}"` : "";
+      const heightAttr = Number.isInteger(height) && height >= 20 && height <= 1600 ? ` height="${height}"` : "";
+      const wrap = attr(rawAttrs, "data-wrap");
+      const wrapAttr = /^(inline|left|right|center|block|free)$/.test(wrap) ? ` data-wrap="${wrap}"` : ` data-wrap="block"`;
+      const offsetX = clampOffset(attr(rawAttrs, "data-x"));
+      const offsetY = clampOffset(attr(rawAttrs, "data-y"));
+      const offsetAttr = wrap === "free" ? ` data-x="${offsetX}" data-y="${offsetY}" style="margin-left: ${offsetX}px; margin-top: ${offsetY}px"` : "";
+      return `<img src="${src}" alt="${alt}"${widthAttr}${heightAttr}${wrapAttr}${offsetAttr}>`;
+    }
     const attrs: string[] = [];
     const style = /style\s*=\s*("([^"]*)"|'([^']*)')/i.exec(rawAttrs);
     const styleValue = style?.[2] ?? style?.[3] ?? "";
     const cleaned = safeStyle(styleValue);
-    if (cleaned && (tag === "p" || tag === "h1" || tag === "h2" || tag === "h3" || tag === "div" || tag === "span" || tag === "li")) {
-      attrs.push(`style="${cleaned}"`);
+    if (cleaned && (tag === "p" || tag === "h1" || tag === "h2" || tag === "h3" || tag === "div" || tag === "span" || tag === "li" || tag === "td" || tag === "th")) {
+      attrs.push(`style="${escapeHtml(cleaned)}"`);
+    }
+    if (tag === "td" || tag === "th") {
+      for (const name of ["colspan", "rowspan"]) {
+        const span = Number(attr(rawAttrs, name));
+        if (Number.isInteger(span) && span > 1 && span <= 20) attrs.push(`${name}="${span}"`);
+      }
     }
     return attrs.length ? `<${tag} ${attrs.join(" ")}>` : `<${tag}>`;
   });
@@ -94,7 +135,9 @@ export function htmlToPlain(value: string): string {
   const html = bodyToHtml(value);
   return html
     .replace(/<br\s*\/?>/gi, "\n")
-    .replace(/<\/(p|h1|h2|h3|li|blockquote|div)>/gi, "\n")
+    .replace(/<\/(p|h1|h2|h3|li|blockquote|div|tr)>/gi, "\n")
+    .replace(/<\/(td|th)>/gi, "\t")
+    .replace(/<img\b[^>]*>/gi, "\n[图片]\n")
     .replace(/<[^>]+>/g, "")
     .replaceAll("&nbsp;", " ")
     .replaceAll("&amp;", "&")
@@ -122,19 +165,47 @@ function inlineMarkdown(html: string): string {
     .trim();
 }
 
+function tableMarkdown(tableHtml: string): string {
+  const rows = [...tableHtml.matchAll(/<tr[^>]*>([\s\S]*?)<\/tr>/gi)].map((row) =>
+    [...row[1].matchAll(/<(th|td)[^>]*>([\s\S]*?)<\/\1>/gi)].map((cell) => {
+      const images = [...cell[2].matchAll(/<img\b([^>]*)>/gi)].map((image) => {
+        const src = attr(image[1] ?? "", "src");
+        const alt = attr(image[1] ?? "", "alt") || "图片";
+        return src ? `![${alt}](${src})` : "";
+      });
+      const text = inlineMarkdown(cell[2]).replaceAll("|", "\\|");
+      return [text, ...images].filter(Boolean).join(" ") || " ";
+    }),
+  );
+  if (rows.length === 0) return "";
+  const width = Math.max(...rows.map((row) => row.length), 1);
+  const normalized = rows.map((row) => Array.from({ length: width }, (_, index) => row[index] ?? " "));
+  const header = `| ${normalized[0].join(" | ")} |`;
+  const split = `| ${normalized[0].map(() => "---").join(" | ")} |`;
+  return [header, split, ...normalized.slice(1).map((row) => `| ${row.join(" | ")} |`)].join("\n");
+}
+
 export function htmlToMarkdown(value: string): string {
   const html = bodyToHtml(value);
   if (!html) return "";
   const blocks: string[] = [];
-  const pattern = /<(h1|h2|h3|p|blockquote|ul|ol)(\s[^>]*)?>([\s\S]*?)<\/\1>/gi;
+  const pattern = /<(h1|h2|h3|p|blockquote|ul|ol|table)(\s[^>]*)?>([\s\S]*?)<\/\1>|<img\b([^>]*)>/gi;
   let match: RegExpExecArray | null;
   let cursor = 0;
   while ((match = pattern.exec(html))) {
     const loose = html.slice(cursor, match.index).trim();
     if (loose) blocks.push(inlineMarkdown(loose));
+    if (!match[1]) {
+      const src = attr(match[4] ?? "", "src");
+      const alt = attr(match[4] ?? "", "alt") || "图片";
+      if (src) blocks.push(`![${alt}](${src})`);
+      cursor = match.index + match[0].length;
+      continue;
+    }
     const tag = match[1].toLowerCase();
     const inner = match[3];
-    if (tag === "h1") blocks.push(`# ${inlineMarkdown(inner)}`);
+    if (tag === "table") blocks.push(tableMarkdown(match[0]));
+    else if (tag === "h1") blocks.push(`# ${inlineMarkdown(inner)}`);
     else if (tag === "h2") blocks.push(`## ${inlineMarkdown(inner)}`);
     else if (tag === "h3") blocks.push(`### ${inlineMarkdown(inner)}`);
     else if (tag === "blockquote") blocks.push(`> ${inlineMarkdown(inner)}`);
@@ -156,7 +227,9 @@ export type DocBlock =
   | { type: "heading"; level: 1 | 2 | 3; text: string; align?: string }
   | { type: "paragraph"; runs: TextRun[]; align?: string }
   | { type: "list"; ordered: boolean; items: TextRun[][] }
-  | { type: "quote"; runs: TextRun[] };
+  | { type: "quote"; runs: TextRun[] }
+  | { type: "table"; rows: Array<Array<{ text: string; images: Array<{ src: string; alt: string; width?: number }> }>> }
+  | { type: "image"; src: string; alt: string; width?: number; wrap?: string; offsetX?: number; offsetY?: number };
 
 export type TextRun = {
   text: string;
@@ -217,11 +290,41 @@ function parseRuns(html: string): TextRun[] {
 export function htmlToBlocks(value: string): DocBlock[] {
   const html = bodyToHtml(value);
   const blocks: DocBlock[] = [];
-  const pattern = /<(h1|h2|h3|p|blockquote|ul|ol)(\s[^>]*)?>([\s\S]*?)<\/\1>/gi;
+  const pattern = /<(h1|h2|h3|p|blockquote|ul|ol|table)(\s[^>]*)?>([\s\S]*?)<\/\1>|<img\b([^>]*)>/gi;
   let match: RegExpExecArray | null;
   while ((match = pattern.exec(html))) {
+    if (!match[1]) {
+      const src = attr(match[4] ?? "", "src");
+      const width = Number(attr(match[4] ?? "", "width"));
+      if (src) {
+        blocks.push({
+          type: "image",
+          src,
+          alt: attr(match[4] ?? "", "alt"),
+          width: Number.isInteger(width) ? width : undefined,
+          wrap: attr(match[4] ?? "", "data-wrap") || "block",
+          offsetX: clampOffset(attr(match[4] ?? "", "data-x")),
+          offsetY: clampOffset(attr(match[4] ?? "", "data-y")),
+        });
+      }
+      continue;
+    }
     const tag = match[1].toLowerCase();
     const align = alignOf(match[2]);
+    if (tag === "table") {
+      const rows = [...match[0].matchAll(/<tr[^>]*>([\s\S]*?)<\/tr>/gi)].map((row) =>
+        [...row[1].matchAll(/<(th|td)[^>]*>([\s\S]*?)<\/\1>/gi)].map((cell) => ({
+          text: htmlToPlain(cell[2]).replaceAll("[图片]", "").trim(),
+          images: [...cell[2].matchAll(/<img\b([^>]*)>/gi)].flatMap((image) => {
+            const src = attr(image[1] ?? "", "src");
+            const width = Number(attr(image[1] ?? "", "width"));
+            return src ? [{ src, alt: attr(image[1] ?? "", "alt"), width: Number.isInteger(width) ? width : undefined }] : [];
+          }),
+        })),
+      );
+      blocks.push({ type: "table", rows });
+      continue;
+    }
     if (tag === "h1" || tag === "h2" || tag === "h3") {
       blocks.push({ type: "heading", level: Number(tag[1]) as 1 | 2 | 3, text: htmlToPlain(match[3]), align });
     } else if (tag === "ul" || tag === "ol") {

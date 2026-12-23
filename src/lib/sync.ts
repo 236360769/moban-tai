@@ -168,7 +168,10 @@ export async function syncTemplate(id: string, action: "save" | "delete" | "rest
   const template = await getTemplate(id);
   if (!template) return { ok: false, waitingForToken: false, message: "模板不存在" };
   if (!token()) {
-    const message = "已保存在模板台。尚未配置 GitHub 令牌，知识库和 GitHub 还没有写入。";
+    const message =
+      action === "delete"
+        ? "已移入回收站。尚未配置 GitHub 令牌，知识库和 GitHub 还没有删除对应文件。"
+        : "已保存在模板台。尚未配置 GitHub 令牌，知识库和 GitHub 还没有写入。";
     await record(id, action, "waiting", message);
     return { ok: false, waitingForToken: true, message };
   }

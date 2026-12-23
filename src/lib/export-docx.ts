@@ -2,15 +2,22 @@ import {
   AlignmentType,
   Document,
   HeadingLevel,
+  HorizontalPositionAlign,
+  HorizontalPositionRelativeFrom,
+  ImageRun,
   Packer,
   Paragraph,
   Table,
   TableCell,
   TableRow,
   TextRun,
+  TextWrappingSide,
+  TextWrappingType,
+  VerticalPositionRelativeFrom,
   WidthType,
 } from "docx";
 import { htmlToBlocks, type TextRun as Run } from "@/lib/html";
+import { getImage, imageIdFromSrc, imageSize } from "@/lib/images";
 import type { Section, TemplateRecord } from "@/lib/types";
 
 function align(value?: string) {
@@ -36,10 +43,61 @@ function runs(items: Run[]): TextRun[] {
   );
 }
 
-function cell(text: string, bold = false) {
+function cell(text: string, bold = false, images: Paragraph[] = []) {
   return new TableCell({
     width: { size: 2400, type: WidthType.DXA },
-    children: [new Paragraph({ children: [new TextRun({ text, bold, font: "宋体", size: 21 })] })],
+    children: [new Paragraph({ children: [new TextRun({ text, bold, font: "宋体", size: 21 })] }), ...images],
+  });
+}
+
+async function imageParagraph(
+  src: string,
+  alt: string,
+  widthHint?: number,
+  wrap = "block",
+  offsetX = 0,
+  offsetY = 0,
+): Promise<Paragraph> {
+  const id = imageIdFromSrc(src);
+  const image = id ? await getImage(id) : null;
+  if (!image) return new Paragraph({ children: [new TextRun({ text: alt || "（图片缺失）", font: "宋体", italics: true })] });
+  const size = imageSize(image.bytes, image.mime);
+  const width = Math.min(widthHint ?? 420, 560);
+  const height = Math.max(1, Math.round((size.height / Math.max(size.width, 1)) * width));
+  const floating =
+    wrap === "left" || wrap === "right" || wrap === "free"
+      ? {
+          horizontalPosition: {
+            relative: HorizontalPositionRelativeFrom.COLUMN,
+            align: wrap === "right" ? HorizontalPositionAlign.RIGHT : HorizontalPositionAlign.LEFT,
+            offset: wrap === "free" ? Math.max(0, offsetX) * 9525 : undefined,
+          },
+          verticalPosition: {
+            relative: VerticalPositionRelativeFrom.PARAGRAPH,
+            offset: wrap === "free" ? Math.max(0, offsetY) * 9525 : 0,
+          },
+          wrap: {
+            type: TextWrappingType.SQUARE,
+            side: wrap === "right" ? TextWrappingSide.LEFT : TextWrappingSide.RIGHT,
+          },
+        }
+      : wrap === "center"
+        ? {
+            horizontalPosition: { relative: HorizontalPositionRelativeFrom.COLUMN, align: HorizontalPositionAlign.CENTER },
+            verticalPosition: { relative: VerticalPositionRelativeFrom.PARAGRAPH, offset: 0 },
+            wrap: { type: TextWrappingType.TOP_AND_BOTTOM },
+          }
+        : undefined;
+  return new Paragraph({
+    alignment: wrap === "center" ? AlignmentType.CENTER : AlignmentType.LEFT,
+    children: [
+      new ImageRun({
+        type: image.mime === "image/png" ? "png" : "jpg",
+        data: image.bytes,
+        transformation: { width, height },
+        floating,
+      }),
+    ],
   });
 }
 
@@ -116,6 +174,29 @@ export async function templateDocx(template: TemplateRecord): Promise<Buffer> {
       });
     } else if (block.type === "quote") {
       children.push(new Paragraph({ indent: { left: 420 }, children: runs(block.runs) }));
+    } else if (block.type === "table") {
+      children.push(
+        new Table({
+          width: { size: 100, type: WidthType.PERCENTAGE },
+          rows: await Promise.all(
+            block.rows.map(async (row, rowIndex) =>
+              new TableRow({
+                children: await Promise.all(
+                  row.map(async (item) =>
+                    cell(
+                      item.text,
+                      rowIndex === 0,
+                      await Promise.all(item.images.map((image) => imageParagraph(image.src, image.alt, image.width))),
+                    ),
+                  ),
+                ),
+              }),
+            ),
+          ),
+        }),
+      );
+    } else if (block.type === "image") {
+      children.push(await imageParagraph(block.src, block.alt, block.width ?? 480, block.wrap, block.offsetX, block.offsetY));
     } else {
       children.push(new Paragraph({ alignment: align(block.align), children: runs(block.runs) }));
     }
