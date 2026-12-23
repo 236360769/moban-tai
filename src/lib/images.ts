@@ -3,6 +3,8 @@ import { sql } from "@/lib/db";
 
 const ALLOWED = new Set(["image/png", "image/jpeg"]);
 const MAX_BYTES = 2_000_000;
+const MAX_IMAGES = 400;
+const MAX_STORED_CHARS = 80_000_000;
 
 export type StoredImage = {
   id: string;
@@ -14,6 +16,14 @@ export async function saveImage(mime: string, bytes: Buffer): Promise<string> {
   if (!ALLOWED.has(mime)) throw new Error("图片只支持 PNG 或 JPEG");
   if (bytes.length === 0 || bytes.length > MAX_BYTES) throw new Error("图片不能为空，且不超过 2 MB");
   if (!looksLikeImage(mime, bytes)) throw new Error("文件不是有效的图片");
+  const stored = await sql<{ n: number; chars: string | number }>(
+    "select count(*)::int as n, coalesce(sum(length(data)), 0) as chars from body_images",
+  );
+  const count = stored[0]?.n ?? 0;
+  const chars = Number(stored[0]?.chars ?? 0);
+  if (count >= MAX_IMAGES || chars + Math.ceil(bytes.length * 4 / 3) > MAX_STORED_CHARS) {
+    throw new Error("图片总量已到上限，请先删掉不再使用的图片");
+  }
   const id = randomUUID();
   await sql("insert into body_images (id, mime, data) values ($1, $2, $3)", [id, mime, bytes.toString("base64")]);
   return id;

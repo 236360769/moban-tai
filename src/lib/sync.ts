@@ -49,8 +49,8 @@ export async function getSyncSettings(): Promise<SyncSettings> {
   const row = rows[0];
   if (!row) return DEFAULTS;
   return {
-    githubOwner: row.github_owner,
-    githubRepo: row.github_repo,
+    githubOwner: DEFAULTS.githubOwner,
+    githubRepo: DEFAULTS.githubRepo,
     githubBranch: row.github_branch,
     knowledgePath: row.knowledge_path,
   };
@@ -58,13 +58,13 @@ export async function getSyncSettings(): Promise<SyncSettings> {
 
 export async function saveSyncSettings(input: SyncSettings): Promise<SyncSettings> {
   const next = {
-    githubOwner: input.githubOwner.trim(),
-    githubRepo: input.githubRepo.trim(),
+    githubOwner: DEFAULTS.githubOwner,
+    githubRepo: DEFAULTS.githubRepo,
     githubBranch: input.githubBranch.trim() || "main",
     knowledgePath: input.knowledgePath.trim().replace(/^\/+|\/+$/g, ""),
   };
-  if (!/^[A-Za-z0-9_.-]+$/.test(next.githubOwner) || !/^[A-Za-z0-9_.-]+$/.test(next.githubRepo)) {
-    throw new Error("GitHub 仓库名只能包含字母、数字、点、下划线和短横线");
+  if (input.githubOwner.trim() !== DEFAULTS.githubOwner || input.githubRepo.trim() !== DEFAULTS.githubRepo) {
+    throw new Error(`同步只能写到知识库仓库 ${DEFAULTS.githubOwner}/${DEFAULTS.githubRepo}`);
   }
   if (!/^[A-Za-z0-9_./\u4e00-\u9fff-]+$/.test(next.githubBranch) || next.githubBranch.includes("..")) {
     throw new Error("分支名不合法");

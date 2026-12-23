@@ -388,8 +388,8 @@ export function TemplateDesk() {
               <Button variant="ghost" size="sm" onClick={() => setSyncOpen(false)}>关闭</Button>
             </div>
             <div className="mt-3 grid gap-2 md:grid-cols-2">
-              <Field label="GitHub 所有者" value={syncSettings.githubOwner} onChange={(value) => setSyncSettings({ ...syncSettings, githubOwner: value })} />
-              <Field label="仓库" value={syncSettings.githubRepo} onChange={(value) => setSyncSettings({ ...syncSettings, githubRepo: value })} />
+              <p className="text-sm">GitHub 所有者：{syncSettings.githubOwner}</p>
+              <p className="text-sm">仓库：{syncSettings.githubRepo}</p>
               <Field label="分支" value={syncSettings.githubBranch} onChange={(value) => setSyncSettings({ ...syncSettings, githubBranch: value })} />
               <Field label="知识库同步目录" value={syncSettings.knowledgePath} onChange={(value) => setSyncSettings({ ...syncSettings, knowledgePath: value })} />
             </div>
