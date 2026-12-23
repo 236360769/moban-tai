@@ -34,7 +34,7 @@
 
 桌面版把模板台装进本机窗口，数据保存在这台电脑上，不依赖浏览器里的线上地址。
 
-- Mac：下载对应压缩包并解压。Apple 芯片用 `moban-tai-mac-arm64.zip`，Intel 用 `moban-tai-mac-x64.zip`。把「招采合同模板台」拖进应用程序。
+- Mac：Apple 芯片下载 `moban-tai-mac-arm64.dmg` 或 `moban-tai-mac-arm64.zip`，Intel 下载 `moban-tai-mac-x64.dmg` 或 `moban-tai-mac-x64.zip`。打开后把「招采合同模板台」拖进应用程序。
 - Windows 10 和 Windows 11：运行 `moban-tai-windows-x64.exe`，按提示安装。
 
 安装包在 GitHub 仓库的 Releases 里：https://github.com/236360769/moban-tai/releases 。当前安装包没有代码签名。Mac 若提示无法验证开发者，在「系统设置 → 隐私与安全性」里选择仍要打开。Windows 若出现 SmartScreen 提示，选择「更多信息」后再运行。
