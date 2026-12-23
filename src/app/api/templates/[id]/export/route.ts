@@ -2,6 +2,7 @@ import { downloadName, templateMarkdown } from "@/lib/document";
 import { templateDocx } from "@/lib/export-docx";
 import { templatePdf } from "@/lib/export-pdf";
 import { templateXlsx } from "@/lib/export-xlsx";
+import { formalBlock } from "@/lib/formal";
 import { getTemplate } from "@/lib/store";
 import { requireViewer } from "@/lib/viewer";
 
@@ -12,6 +13,8 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
   const format = new URL(request.url).searchParams.get("format") ?? "md";
   const template = await getTemplate(id);
   if (!template || template.deletedAt) return Response.json({ error: "模板不存在" }, { status: 404 });
+  const blocked = await formalBlock(template);
+  if (blocked) return Response.json({ error: blocked }, { status: 409 });
 
   if (format === "md") {
     return fileResponse(templateMarkdown(template), downloadName(template, "md"), "text/markdown; charset=utf-8");

@@ -3,9 +3,12 @@ import { downloadName, templateMarkdown } from "@/lib/document";
 import { templateDocx } from "@/lib/export-docx";
 import { templatePdf } from "@/lib/export-pdf";
 import { templateXlsx } from "@/lib/export-xlsx";
+import { formalBlock } from "@/lib/formal";
+import { recordFill } from "@/lib/fills";
+import { getTemplate } from "@/lib/store";
 import type { TemplateInput, TemplateRecord } from "@/lib/types";
 
-import { requireViewer } from "@/lib/viewer";
+import { requireViewer, viewerLabel } from "@/lib/viewer";
 
 export async function POST(request: Request) {
   const denied = await requireViewer(request);
@@ -13,24 +16,38 @@ export async function POST(request: Request) {
   const blocked = rejectCrossSite(request);
   if (blocked) return blocked;
   try {
-    const payload = (await request.json()) as { format?: string; template?: TemplateInput };
+    const payload = (await request.json()) as {
+      format?: string;
+      template?: TemplateInput;
+      sourceTemplateId?: string;
+      filled?: boolean;
+    };
     const format = payload.format ?? "md";
     const input = payload.template;
     if (!input?.name?.trim() || !input?.code?.trim()) {
       return Response.json({ error: "请先填写模板名称和编号，再导出" }, { status: 400 });
     }
+    const sourceId = payload.sourceTemplateId?.trim() ?? "";
+    const source = sourceId ? await getTemplate(sourceId) : null;
+    if (sourceId && (!source || source.deletedAt)) return Response.json({ error: "模板不存在" }, { status: 404 });
+    if (source) {
+      const blocked = await formalBlock(source);
+      if (blocked) return Response.json({ error: blocked }, { status: 409 });
+    }
     const template = asRecord(input);
-    if (format === "md") return fileResponse(templateMarkdown(template), downloadName(template, "md"), "text/markdown; charset=utf-8");
-    if (format === "docx") {
-      return fileResponse(await templateDocx(template), downloadName(template, "docx"), "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
-    }
-    if (format === "xlsx") {
-      return fileResponse(await templateXlsx(template), downloadName(template, "xlsx"), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
-    }
-    if (format === "pdf") {
-      return fileResponse(await templatePdf(template), downloadName(template, "pdf"), "application/pdf");
-    }
-    return Response.json({ error: "只支持导出 Word、PDF、Markdown、Excel" }, { status: 400 });
+    const file =
+      format === "md"
+        ? fileResponse(templateMarkdown(template), downloadName(template, "md"), "text/markdown; charset=utf-8")
+        : format === "docx"
+          ? fileResponse(await templateDocx(template), downloadName(template, "docx"), "application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+          : format === "xlsx"
+            ? fileResponse(await templateXlsx(template), downloadName(template, "xlsx"), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+            : format === "pdf"
+              ? fileResponse(await templatePdf(template), downloadName(template, "pdf"), "application/pdf")
+              : null;
+    if (!file) return Response.json({ error: "只支持导出 Word、PDF、Markdown、Excel" }, { status: 400 });
+    if (payload.filled && source) await recordFill(source, await viewerLabel(request), format);
+    return file;
   } catch (error) {
     const message = error instanceof Error ? error.message : "导出失败";
     return Response.json({ error: message }, { status: 400 });

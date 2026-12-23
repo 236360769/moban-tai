@@ -55,9 +55,11 @@ import {
   CATEGORIES,
   SPECIALTIES,
   STAGES,
+  EDIT_STATUSES,
   STATUSES,
   type ClauseRecord,
   type ClauseUse,
+  type FillRecord,
   type RevisionRecord,
   type Section,
   type TemplateInput,
@@ -104,33 +106,13 @@ function NavButton({
 
 function statusClass(status: string) {
   if (status === "现行") return "bg-emerald-700 text-white";
+  if (status === "待确认") return "bg-sky-700 text-white";
   if (status === "历史") return "bg-stone-500 text-white";
   return "bg-amber-600 text-white";
 }
 
 async function downloadExport(id: string, format: "docx" | "pdf" | "md" | "xlsx") {
   const response = await fetch(`/api/templates/${id}/export?format=${format}`);
-  if (!response.ok) {
-    toast.error("导出失败");
-    return;
-  }
-  const blob = await response.blob();
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  const header = response.headers.get("content-disposition") ?? "";
-  const matched = /filename\*=UTF-8''([^;]+)/.exec(header);
-  link.href = url;
-  link.download = matched ? decodeURIComponent(matched[1]) : `template.${format}`;
-  link.click();
-  URL.revokeObjectURL(url);
-}
-
-async function downloadDraft(template: TemplateInput, format: "docx" | "pdf" | "md" | "xlsx") {
-  const response = await fetch("/api/export", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ format, template }),
-  });
   if (!response.ok) {
     const data = (await response.json().catch(() => ({}))) as { error?: string };
     toast.error(data.error || "导出失败");
@@ -145,6 +127,33 @@ async function downloadDraft(template: TemplateInput, format: "docx" | "pdf" | "
   link.download = matched ? decodeURIComponent(matched[1]) : `template.${format}`;
   link.click();
   URL.revokeObjectURL(url);
+}
+
+async function downloadDraft(
+  template: TemplateInput,
+  format: "docx" | "pdf" | "md" | "xlsx",
+  source?: { id: string; filled?: boolean },
+): Promise<boolean> {
+  const response = await fetch("/api/export", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ format, template, sourceTemplateId: source?.id, filled: source?.filled === true }),
+  });
+  if (!response.ok) {
+    const data = (await response.json().catch(() => ({}))) as { error?: string };
+    toast.error(data.error || "导出失败");
+    return false;
+  }
+  const blob = await response.blob();
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  const header = response.headers.get("content-disposition") ?? "";
+  const matched = /filename\*=UTF-8''([^;]+)/.exec(header);
+  link.href = url;
+  link.download = matched ? decodeURIComponent(matched[1]) : `template.${format}`;
+  link.click();
+  URL.revokeObjectURL(url);
+  return true;
 }
 
 async function api<T>(url: string, init?: RequestInit): Promise<T> {
@@ -179,6 +188,7 @@ export function TemplateDesk() {
   const [clauseOpen, setClauseOpen] = useState(false);
   const [clauseUses, setClauseUses] = useState<ClauseUse[]>([]);
   const [missingClauses, setMissingClauses] = useState<ClauseRecord[]>([]);
+  const [fills, setFills] = useState<FillRecord[]>([]);
   const [compareId, setCompareId] = useState<string | null>(null);
   const [mobileDetail, setMobileDetail] = useState(false);
   const [syncNote, setSyncNote] = useState("");
@@ -236,13 +246,15 @@ export function TemplateDesk() {
     if (!selectedId || editing) return;
     void fetch(`/api/templates/${selectedId}`)
       .then(async (response) => {
-        const data = (await response.json()) as { clauseUses?: ClauseUse[]; missingClauses?: ClauseRecord[] };
+        const data = (await response.json()) as { clauseUses?: ClauseUse[]; missingClauses?: ClauseRecord[]; fills?: FillRecord[] };
         setClauseUses(data.clauseUses ?? []);
         setMissingClauses(data.missingClauses ?? []);
+        setFills(data.fills ?? []);
       })
       .catch(() => {
         setClauseUses([]);
         setMissingClauses([]);
+        setFills([]);
       });
   }, [selectedId, editing, templates]);
 
@@ -324,7 +336,13 @@ export function TemplateDesk() {
           method: "PUT",
           body: JSON.stringify({ ...draft, note: "保存格式与内容" }),
         });
-        toast.success(result.sync?.ok ? "已保存，并同步到知识库和 GitHub" : result.sync?.message || "已保存，并留下修订记录");
+        toast.success(
+          result.template.status === "待核" && selected.status === "现行"
+            ? "已保存。现行模板修改后回到待核，确认后才能再成为现行。"
+            : result.sync?.ok
+              ? "已保存，并同步到知识库和 GitHub"
+              : result.sync?.message || "已保存，并留下修订记录",
+        );
         setEditing(false);
         await reload(result.template.id);
       }
@@ -380,6 +398,19 @@ export function TemplateDesk() {
       setShowRevisions(true);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "修订记录读取失败");
+    }
+  }
+
+  async function confirmCurrent(item: TemplateRecord) {
+    try {
+      const result = await api<{ template: TemplateRecord; demotedIds?: string[] }>(`/api/templates/${item.id}/confirm`, {
+        method: "POST",
+        body: "{}",
+      });
+      toast.success(result.demotedIds && result.demotedIds.length > 0 ? "已确认成为现行。同一编号的旧现行版已改为历史。" : "已确认成为现行");
+      await reload(result.template.id);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "确认失败");
     }
   }
 
@@ -574,6 +605,7 @@ export function TemplateDesk() {
               }}
               onSave={() => void saveDraft()}
               clauseUses={clauseUses}
+              sourceId={creating ? undefined : selected?.id}
             />
           ) : selected ? (
             <div className="flex flex-col gap-4">
@@ -603,6 +635,9 @@ export function TemplateDesk() {
                         <Pencil />
                         修改
                       </Button>
+                      {selected.status === "待确认" ? (
+                        <Button onClick={() => void confirmCurrent(selected)}>确认成为现行</Button>
+                      ) : null}
                       <Button variant="outline" onClick={() => setFillOpen(true)}>
                         填写一份
                       </Button>
@@ -654,6 +689,7 @@ export function TemplateDesk() {
               {selected.status !== "现行" ? (
                 <p className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-950">
                   这份模板当前是「{selected.status}」。套用前先对照原件和使用说明，不要把历史审批栏或旧签约主体直接拿去用。导出文件会标明「待核，不得直接套用」。
+                  {selected.status === "待确认" ? " 确认成为现行后，同一编号的其他现行版会改为历史。" : ""}
                 </p>
               ) : (
                 <p className="rounded-lg border px-3 py-2 text-sm">
@@ -691,7 +727,32 @@ export function TemplateDesk() {
                 </TabsContent>
               </Tabs>
 
-              {fillOpen ? <FillPanel template={selected} onClose={() => setFillOpen(false)} /> : null}
+              {fillOpen ? (
+                <FillPanel
+                  template={selected}
+                  onClose={() => setFillOpen(false)}
+                  onExported={() => {
+                    void fetch(`/api/templates/${selected.id}`)
+                      .then(async (response) => {
+                        const data = (await response.json()) as { fills?: FillRecord[] };
+                        setFills(data.fills ?? []);
+                      })
+                      .catch(() => undefined);
+                  }}
+                />
+              ) : null}
+              <div className="rounded-xl border p-4">
+                <h3 className="font-medium">填写记录</h3>
+                {fills.length === 0 ? <p className="mt-2 text-sm text-muted-foreground">还没有填写记录。填写一份并导出 Word 或 PDF 后，会记下模板版本、填写人和时间。</p> : null}
+                <ul className="mt-2 space-y-1 text-sm">
+                  {fills.map((item) => (
+                    <li key={item.id}>
+                      {new Date(item.createdAt).toLocaleString("zh-CN", { timeZone: "Asia/Shanghai" })} · {item.filledBy} · {item.templateCode}
+                      {item.templateVersion ? ` · ${item.templateVersion}` : ""} · {item.format === "pdf" ? "PDF" : "Word"}
+                    </li>
+                  ))}
+                </ul>
+              </div>
               {showRevisions && view === "library" ? (
                 <div className="rounded-xl border bg-muted/30 p-4">
                   <div className="mb-2 flex items-center justify-between">
@@ -877,6 +938,7 @@ function Editor({
   onCancel,
   onSave,
   clauseUses,
+  sourceId,
 }: {
   draft: TemplateInput;
   creating: boolean;
@@ -884,6 +946,7 @@ function Editor({
   onCancel: () => void;
   onSave: () => void;
   clauseUses: ClauseUse[];
+  sourceId?: string;
 }) {
   const [clauses, setClauses] = useState<ClauseRecord[]>([]);
   const [insertHtml, setInsertHtml] = useState("");
@@ -926,7 +989,10 @@ function Editor({
     const html = clauseHtml(clause);
     setInsertHtml(html);
     setInsertKey((value) => value + 1);
-    patch({ clauseIds: [...new Set([...(draft.clauseIds ?? []), clause.id])] });
+    patch({
+      clauseIds: [...new Set([...(draft.clauseIds ?? []), clause.id])],
+      refreshedClauseIds: [...new Set([...(draft.refreshedClauseIds ?? []), clause.id])],
+    });
   }
 
   function refreshClause(use: ClauseUse) {
@@ -935,7 +1001,10 @@ function Editor({
     const nextHtml = clauseHtml(clause);
     setInsertHtml(nextHtml);
     setInsertKey((value) => value + 1);
-    patch({ clauseIds: [...new Set([...(draft.clauseIds ?? []), clause.id])] });
+    patch({
+      clauseIds: [...new Set([...(draft.clauseIds ?? []), clause.id])],
+      refreshedClauseIds: [...new Set([...(draft.refreshedClauseIds ?? []), clause.id])],
+    });
   }
 
   function updateSection(id: string, next: Section) {
@@ -980,9 +1049,9 @@ function Editor({
               <ChevronDown />
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="min-w-36 w-auto">
-              <DropdownMenuItem onClick={() => void downloadDraft(draft, "docx")}>Word</DropdownMenuItem>
-              <DropdownMenuItem onClick={() => void downloadDraft(draft, "md")}>Markdown</DropdownMenuItem>
-              <DropdownMenuItem onClick={() => void downloadDraft(draft, "xlsx")}>Excel</DropdownMenuItem>
+              <DropdownMenuItem onClick={() => void downloadDraft(draft, "docx", sourceId ? { id: sourceId } : undefined)}>Word</DropdownMenuItem>
+              <DropdownMenuItem onClick={() => void downloadDraft(draft, "md", sourceId ? { id: sourceId } : undefined)}>Markdown</DropdownMenuItem>
+              <DropdownMenuItem onClick={() => void downloadDraft(draft, "xlsx", sourceId ? { id: sourceId } : undefined)}>Excel</DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
           <Button variant="outline" onClick={onCancel}>
@@ -1013,9 +1082,19 @@ function Editor({
         <FilterSelect label="类别" value={draft.category} onChange={(category) => patch({ category })} options={CATEGORIES} />
         <FilterSelect label="阶段" value={draft.stage} onChange={(stage) => patch({ stage })} options={STAGES} />
         <FilterSelect label="专业" value={draft.specialty} onChange={(specialty) => patch({ specialty })} options={SPECIALTIES} />
-        <FilterSelect label="状态" value={draft.status} onChange={(status) => patch({ status })} options={STATUSES} />
+        <FilterSelect
+          label="状态"
+          value={draft.status}
+          onChange={(status) => patch({ status })}
+          options={draft.status === "现行" ? ["现行", ...EDIT_STATUSES] : [...EDIT_STATUSES]}
+        />
       </div>
-      {draft.status === "现行" ? (
+      {!creating && draft.status === "现行" ? (
+        <p className="text-sm text-muted-foreground">现行模板只要改了内容并保存，就会回到待核。要成为现行，先选待确认并填写对照过的原件，保存后再点「确认成为现行」。</p>
+      ) : (
+        <p className="text-sm text-muted-foreground">要成为现行，先选待确认并填写对照过的原件，保存后再点「确认成为现行」。</p>
+      )}
+      {draft.status === "待确认" || draft.status === "现行" ? (
         <Field label="对照过的原件" value={draft.checkedSource ?? ""} onChange={(checkedSource) => patch({ checkedSource })} />
       ) : null}
       <div className="flex flex-wrap items-end gap-2">
@@ -1191,7 +1270,7 @@ function Field({ label, value, onChange }: { label: string; value: string; onCha
   );
 }
 
-function FillPanel({ template, onClose }: { template: TemplateRecord; onClose: () => void }) {
+function FillPanel({ template, onClose, onExported }: { template: TemplateRecord; onClose: () => void; onExported: () => void }) {
   const blanks = useMemo(() => collectBlanks(template), [template]);
   const [values, setValues] = useState<Record<string, string>>({});
   const filled = useMemo(() => applyFill(template, values), [template, values]);
@@ -1222,8 +1301,8 @@ function FillPanel({ template, onClose }: { template: TemplateRecord; onClose: (
         >
           复制填写稿
         </Button>
-        <Button variant="outline" onClick={() => void exportFilled(template, values, blanks, "docx")}>导出填写稿 Word</Button>
-        <Button variant="outline" onClick={() => void exportFilled(template, values, blanks, "pdf")}>导出填写稿 PDF</Button>
+        <Button variant="outline" onClick={() => void exportFilled(template, values, blanks, "docx", onExported)}>导出填写稿 Word</Button>
+        <Button variant="outline" onClick={() => void exportFilled(template, values, blanks, "pdf", onExported)}>导出填写稿 PDF</Button>
       </div>
     </div>
   );
@@ -1275,13 +1354,20 @@ function sectionPlain(section: Section): string {
   return [section.title, ...section.roles].join("\n");
 }
 
-async function exportFilled(template: TemplateRecord, values: Record<string, string>, blanks: string[], format: "docx" | "pdf") {
+async function exportFilled(
+  template: TemplateRecord,
+  values: Record<string, string>,
+  blanks: string[],
+  format: "docx" | "pdf",
+  onExported: () => void,
+) {
   const missing = blanks.filter((blank) => !values[blank]?.trim());
   if (missing.length > 0) {
     toast.error(`还有必填空位没有填：${missing.slice(0, 4).join("、")}`);
     return;
   }
-  await downloadDraft(filledInput(template, values), format);
+  const ok = await downloadDraft(filledInput(template, values), format, { id: template.id, filled: true });
+  if (ok) onExported();
 }
 
 function filledInput(template: TemplateRecord, values: Record<string, string>): TemplateInput {

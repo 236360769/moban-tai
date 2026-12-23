@@ -121,16 +121,29 @@ export async function listClauseUses(templateId: string): Promise<ClauseUse[]> {
   }));
 }
 
-export async function linkClauses(templateId: string, clauseIds: string[]): Promise<void> {
+export async function linkClauses(templateId: string, clauseIds: string[], refreshedIds: string[] = []): Promise<void> {
   const unique = [...new Set(clauseIds)].slice(0, 40);
+  const refreshed = new Set(refreshedIds);
+  const previous = await sql<{ clause_id: string; inserted_text: string; clause_updated_at: string | Date }>(
+    "select clause_id, inserted_text, clause_updated_at from template_clauses where template_id = $1",
+    [templateId],
+  );
+  const kept = new Map(previous.map((row) => [row.clause_id, row]));
   await sql("delete from template_clauses where template_id = $1", [templateId]);
   for (const clauseId of unique) {
     const clause = await getClause(clauseId);
     if (!clause) continue;
+    const old = kept.get(clauseId);
+    const useCurrent = !old || refreshed.has(clauseId);
     await sql(
       `insert into template_clauses (template_id, clause_id, inserted_text, clause_updated_at)
        values ($1,$2,$3,$4)`,
-      [templateId, clause.id, clauseHtml(clause), clause.updatedAt],
+      [
+        templateId,
+        clause.id,
+        useCurrent ? clauseHtml(clause) : old.inserted_text,
+        useCurrent ? clause.updatedAt : old.clause_updated_at,
+      ],
     );
   }
 }

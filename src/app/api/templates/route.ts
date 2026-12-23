@@ -2,7 +2,7 @@ import { rejectCrossSite } from "@/lib/csrf";
 import { createTemplate, listTemplates } from "@/lib/store";
 import { syncTemplate } from "@/lib/sync";
 import type { TemplateInput } from "@/lib/types";
-import { requireViewer, viewerLabel } from "@/lib/viewer";
+import { requireViewer } from "@/lib/viewer";
 
 export async function GET(request: Request) {
   const denied = await requireViewer(request);
@@ -24,7 +24,6 @@ export async function POST(request: Request) {
   if (blocked) return blocked;
   try {
     const body = (await request.json()) as TemplateInput;
-    if (body.status === "现行") body.confirmedBy = await viewerLabel(request);
     const template = await createTemplate(body);
     const sync = await syncTemplate(template.id, "save");
     return Response.json({ template, sync }, { status: 201 });

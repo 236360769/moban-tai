@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import seed from "@/data/seed.json";
 import { sql } from "@/lib/db";
 import { looksLikeHtml, sanitizeHtml } from "@/lib/html";
-import type { RevisionRecord, Section, TemplateInput, TemplateRecord } from "@/lib/types";
+import { STATUSES, type RevisionRecord, type Section, type TemplateInput, type TemplateRecord } from "@/lib/types";
 
 type Row = {
   id: string;
@@ -133,7 +133,7 @@ function clean(input: TemplateInput): TemplateInput {
     category: input.category.trim() || "过程表单",
     stage: input.stage.trim() || "通用",
     specialty: input.specialty.trim() || "通用",
-    status: input.status.trim() || "待核",
+    status: normalizeStatus(input.status),
     version: (input.version ?? "").trim().slice(0, 80),
     summary: (input.summary ?? "").trim().slice(0, 2000),
     usageNotes: (input.usageNotes ?? "").trim().slice(0, 4000),
@@ -142,30 +142,52 @@ function clean(input: TemplateInput): TemplateInput {
     body,
     checkedSource: (input.checkedSource ?? "").trim().slice(0, 300),
     confirmedBy: (input.confirmedBy ?? "").trim().slice(0, 80),
-    clauseIds: Array.isArray(input.clauseIds) ? input.clauseIds.filter((id) => typeof id === "string").slice(0, 40) : [],
+    clauseIds: Array.isArray(input.clauseIds) ? input.clauseIds.filter((id) => typeof id === "string").slice(0, 40) : undefined,
+    refreshedClauseIds: Array.isArray(input.refreshedClauseIds)
+      ? input.refreshedClauseIds.filter((id) => typeof id === "string").slice(0, 40)
+      : [],
   };
 }
 
-function confirmation(data: TemplateInput, previous?: TemplateRecord): { checkedSource: string; confirmedBy: string; confirmedAt: string | null } {
-  if (data.status !== "现行") {
-    return { checkedSource: data.checkedSource ?? "", confirmedBy: "", confirmedAt: null };
+function normalizeStatus(status: string): string {
+  const value = status.trim() || "待核";
+  if (!(STATUSES as readonly string[]).includes(value)) throw new Error("状态只能是现行、待确认、待核或历史");
+  return value;
+}
+
+function pendingConfirmation(data: TemplateInput): { checkedSource: string; confirmedBy: string; confirmedAt: string | null } {
+  if (data.status === "现行") throw new Error("现行需要确认后才能生效。请先提交为待确认。");
+  if (data.status === "待确认" && !(data.checkedSource ?? "").trim()) {
+    throw new Error("提交待确认前，请填写对照过的原件");
   }
-  const checkedSource = (data.checkedSource ?? "").trim();
-  const confirmedBy = (data.confirmedBy ?? "").trim();
-  if (!checkedSource) throw new Error("改成现行前，请填写对照过的原件");
-  if (!confirmedBy) throw new Error("改成现行前，需要记下确认人");
-  const unchanged = previous?.status === "现行" && previous.checkedSource === checkedSource && previous.confirmedBy === confirmedBy;
   return {
-    checkedSource,
-    confirmedBy,
-    confirmedAt: unchanged ? previous.confirmedAt : new Date().toISOString(),
+    checkedSource: data.status === "待确认" ? (data.checkedSource ?? "").trim() : "",
+    confirmedBy: "",
+    confirmedAt: null,
   };
+}
+
+function contentChanged(current: TemplateRecord, data: TemplateInput): boolean {
+  const sameText =
+    current.code === data.code &&
+    current.name === data.name &&
+    current.category === data.category &&
+    current.stage === data.stage &&
+    current.specialty === data.specialty &&
+    current.version === data.version &&
+    current.summary === data.summary &&
+    current.usageNotes === data.usageNotes &&
+    current.sourceNote === data.sourceNote &&
+    current.body === data.body &&
+    JSON.stringify(current.sections) === JSON.stringify(data.sections);
+  if (!sameText) return true;
+  return Boolean(data.refreshedClauseIds && data.refreshedClauseIds.length > 0);
 }
 
 export async function createTemplate(input: TemplateInput): Promise<TemplateRecord> {
   await ensureSeed();
   const data = clean(input);
-  const confirm = confirmation(data);
+  const confirm = pendingConfirmation(data);
   const id = randomUUID();
   await sql(
     `insert into templates
@@ -191,7 +213,7 @@ export async function createTemplate(input: TemplateInput): Promise<TemplateReco
     ],
   );
   const { linkClauses } = await import("@/lib/clauses");
-  await linkClauses(id, data.clauseIds ?? []);
+  await linkClauses(id, data.clauseIds ?? [], data.clauseIds ?? []);
   const created = await getTemplate(id);
   if (!created) throw new Error("新建失败");
   return created;
@@ -201,9 +223,18 @@ export async function updateTemplate(id: string, input: TemplateInput, note: str
   const current = await getTemplate(id);
   if (!current || current.deletedAt) throw new Error("模板不存在");
   const data = clean(input);
-  if (data.status === "现行" && !data.confirmedBy && current.confirmedBy) data.confirmedBy = current.confirmedBy;
-  if (data.status === "现行" && !data.checkedSource && current.checkedSource) data.checkedSource = current.checkedSource;
-  const confirm = confirmation(data, current);
+  let changed = contentChanged(current, data);
+  if (!changed && data.clauseIds) {
+    const { listClauseUses } = await import("@/lib/clauses");
+    const before = (await listClauseUses(id)).map((item) => item.clauseId).sort().join(",");
+    const after = [...data.clauseIds].sort().join(",");
+    changed = before !== after;
+  }
+  if (current.status === "现行" && changed && data.status !== "历史") data.status = "待核";
+  const keepCurrent = current.status === "现行" && !changed && data.status === "现行";
+  const confirm = keepCurrent
+    ? { checkedSource: current.checkedSource, confirmedBy: current.confirmedBy, confirmedAt: current.confirmedAt }
+    : pendingConfirmation(data);
   await sql(
     `insert into template_revisions (id, template_id, snapshot, note) values ($1,$2,$3::jsonb,$4)`,
     [
@@ -255,7 +286,7 @@ export async function updateTemplate(id: string, input: TemplateInput, note: str
     ],
   );
   const { linkClauses } = await import("@/lib/clauses");
-  await linkClauses(id, data.clauseIds ?? []);
+  if (data.clauseIds) await linkClauses(id, data.clauseIds, data.refreshedClauseIds ?? []);
   const updated = await getTemplate(id);
   if (!updated) throw new Error("保存失败");
   return updated;
@@ -271,6 +302,18 @@ export async function restoreTemplate(id: string): Promise<TemplateRecord> {
   const current = await getTemplate(id);
   if (!current || !current.deletedAt) throw new Error("回收站中没有这份模板");
   await sql("update templates set deleted_at=null, updated_at=now() where id=$1", [id]);
+  if (current.status === "现行") {
+    const rivals = await sql<{ id: string }>(
+      "select id from templates where deleted_at is null and status = '现行' and code = $1 and id <> $2",
+      [current.code, id],
+    );
+    if (rivals.length > 0) {
+      await sql(
+        "update templates set status='待核', checked_source='', confirmed_by='', confirmed_at=null, updated_at=now() where id=$1",
+        [id],
+      );
+    }
+  }
   const restored = await getTemplate(id);
   if (!restored) throw new Error("恢复失败");
   return restored;
@@ -317,5 +360,38 @@ export async function restoreRevision(templateId: string, revisionId: string): P
   );
   if (!rows[0]) throw new Error("修订记录不存在");
   const snapshot = typeof rows[0].snapshot === "string" ? JSON.parse(rows[0].snapshot) : rows[0].snapshot;
-  return updateTemplate(templateId, snapshot, "恢复到历史版本");
+  return updateTemplate(
+    templateId,
+    { ...snapshot, status: snapshot.status === "现行" ? "待核" : snapshot.status, confirmedBy: "", checkedSource: snapshot.status === "待确认" ? snapshot.checkedSource : "" },
+    "恢复到历史版本",
+  );
+}
+
+export async function confirmTemplate(id: string, confirmedBy: string): Promise<{ template: TemplateRecord; demotedIds: string[] }> {
+  const current = await getTemplate(id);
+  if (!current || current.deletedAt) throw new Error("模板不存在");
+  if (current.status !== "待确认") throw new Error("只有待确认的模板可以确认成为现行");
+  if (!current.checkedSource.trim()) throw new Error("确认前，请填写对照过的原件");
+  const by = confirmedBy.trim();
+  if (!by) throw new Error("确认前，需要记下确认人");
+  const { formalBlock } = await import("@/lib/formal");
+  const blocked = await formalBlock({ ...current, status: "现行" });
+  if (blocked) throw new Error(blocked);
+  const rivals = await sql<{ id: string }>(
+    "select id from templates where deleted_at is null and status = '现行' and code = $1 and id <> $2",
+    [current.code, id],
+  );
+  for (const rival of rivals) {
+    await sql(
+      "update templates set status='历史', confirmed_by='', confirmed_at=null, updated_at=now() where id=$1",
+      [rival.id],
+    );
+  }
+  await sql(
+    "update templates set status='现行', confirmed_by=$2, confirmed_at=now(), updated_at=now() where id=$1 and deleted_at is null",
+    [id, by.slice(0, 80)],
+  );
+  const template = await getTemplate(id);
+  if (!template) throw new Error("确认失败");
+  return { template, demotedIds: rivals.map((row) => row.id) };
 }

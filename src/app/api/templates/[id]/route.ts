@@ -2,7 +2,7 @@ import { rejectCrossSite } from "@/lib/csrf";
 import { getTemplate, softDelete, updateTemplate } from "@/lib/store";
 import { syncTemplate } from "@/lib/sync";
 import type { TemplateInput } from "@/lib/types";
-import { requireViewer, viewerLabel } from "@/lib/viewer";
+import { requireViewer } from "@/lib/viewer";
 
 export async function GET(request: Request, context: { params: Promise<{ id: string }> }) {
   const denied = await requireViewer(request);
@@ -11,8 +11,13 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
   const template = await getTemplate(id);
   if (!template) return Response.json({ error: "模板不存在" }, { status: 404 });
   const { listClauseUses, missingMandatory } = await import("@/lib/clauses");
-  const [clauseUses, missingClauses] = await Promise.all([listClauseUses(id), missingMandatory(id, template.specialty)]);
-  return Response.json({ template, clauseUses, missingClauses });
+  const { listFills } = await import("@/lib/fills");
+  const [clauseUses, missingClauses, fills] = await Promise.all([
+    listClauseUses(id),
+    missingMandatory(id, template.specialty),
+    listFills(id),
+  ]);
+  return Response.json({ template, clauseUses, missingClauses, fills });
 }
 
 export async function PUT(request: Request, context: { params: Promise<{ id: string }> }) {
@@ -23,7 +28,6 @@ export async function PUT(request: Request, context: { params: Promise<{ id: str
   const { id } = await context.params;
   try {
     const body = (await request.json()) as TemplateInput & { note?: string };
-    if (body.status === "现行") body.confirmedBy = (await viewerLabel(request)) || body.confirmedBy;
     const template = await updateTemplate(id, body, body.note || "保存修改");
     const sync = await syncTemplate(template.id, "save");
     return Response.json({ template, sync });
