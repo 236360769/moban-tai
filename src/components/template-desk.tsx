@@ -563,7 +563,11 @@ export function TemplateDesk() {
             {error ? <p className="p-4 text-sm text-destructive">{error}</p> : null}
             {!loading && !error && filtered.length === 0 ? (
               <p className="p-4 text-sm text-muted-foreground">
-                {view === "trash" && !narrowed ? "回收站是空的。" : "没有符合条件的模板。可以换个筛选，或新增一份。"}
+                {view === "trash"
+                  ? narrowed
+                    ? "回收站里没有符合当前搜索或筛选的模板。"
+                    : "回收站是空的。"
+                  : "没有符合条件的模板。可以换个筛选，或新增一份。"}
               </p>
             ) : null}
             <ul>
@@ -797,11 +801,17 @@ export function TemplateDesk() {
           ) : (
             <div className="flex h-full min-h-64 flex-col items-start justify-center gap-3">
               <h2 className="text-lg font-medium">还没有打开模板</h2>
-              <p className="text-sm text-muted-foreground">从左侧选一份，或新增一份空白模板。</p>
-              <Button onClick={startCreate}>
-                <Plus />
-                新增模板
-              </Button>
+              {view === "trash" ? (
+                <p className="text-sm text-muted-foreground">从左侧选一份已删除的模板，可以恢复。</p>
+              ) : (
+                <>
+                  <p className="text-sm text-muted-foreground">从左侧选一份，或新增一份空白模板。</p>
+                  <Button onClick={startCreate}>
+                    <Plus />
+                    新增模板
+                  </Button>
+                </>
+              )}
             </div>
           )}
         </main>

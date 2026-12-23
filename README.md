@@ -64,7 +64,7 @@ npm run dev -- -H 127.0.0.1 -p 43127
 
 未设置 `DATABASE_URL` 时，数据存在本地 `.pglite/`。发布后由平台提供 Postgres。
 
-本地若要同步，设置环境变量 `GITHUB_TOKEN`。PDF 导出使用仓库内的 `fonts/DroidSansFallbackFull.ttf`（Droid Sans Fallback）。
+本地若要同步，设置环境变量 `GITHUB_TOKEN`。PDF 导出使用仓库内的 `fonts/NotoSansSC-Regular.otf`（Noto Sans SC，SIL Open Font License）。
 
 ```bash
 npm run build

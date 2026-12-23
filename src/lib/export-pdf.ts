@@ -3,12 +3,12 @@ import path from "node:path";
 import PDFDocument from "pdfkit";
 import { htmlToBlocks, htmlToPlain } from "@/lib/html";
 import { getImage, imageIdFromSrc, imageSize } from "@/lib/images";
-import { usageNotice } from "@/lib/notice";
+import { exportIdentity, usageNotice } from "@/lib/notice";
 import type { Section, TemplateRecord } from "@/lib/types";
 
 async function fontBytes(): Promise<Buffer> {
   const root = process.env.MOBAN_APP_ROOT?.trim() || process.cwd();
-  const file = path.join(root, "fonts", "DroidSansFallbackFull.ttf");
+  const file = path.join(root, "fonts", "NotoSansSC-Regular.otf");
   try {
     return await readFile(file);
   } catch {
@@ -41,7 +41,7 @@ function writeSection(doc: PDFKit.PDFDocument, section: Section) {
   if (section.type === "checklist") {
     doc.fontSize(12).text(section.title);
     doc.fontSize(11);
-    for (const item of section.items) doc.text(`☐ ${item}`);
+    for (const item of section.items) doc.text(`□ ${item}`);
     return;
   }
   doc.fontSize(12).text(section.title);
@@ -61,7 +61,7 @@ export async function templatePdf(template: TemplateRecord): Promise<Buffer> {
   doc.font(font);
   doc.fontSize(18).text(template.name);
   doc.moveDown(0.3);
-  doc.fontSize(10).fillColor("#555555").text(`${template.code}${template.version ? ` · ${template.version}` : ""} · ${template.status}`);
+  doc.fontSize(10).fillColor("#555555").text(exportIdentity(template));
   doc.fillColor("#000000");
   const notice = usageNotice(template.status);
   if (notice) {

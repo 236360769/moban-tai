@@ -4,7 +4,7 @@ const nextConfig: NextConfig = {
   output: "standalone",
   serverExternalPackages: ["@electric-sql/pglite", "pdfkit"],
   outputFileTracingIncludes: {
-    "/api/templates/[id]/export": ["./fonts/DroidSansFallbackFull.ttf"],
+    "/api/templates/[id]/export": ["./fonts/NotoSansSC-Regular.otf"],
   },
   cacheComponents: true,
   partialPrefetching: true,

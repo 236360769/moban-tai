@@ -18,7 +18,7 @@ import {
 } from "docx";
 import { htmlToBlocks, type TextRun as Run } from "@/lib/html";
 import { getImage, imageIdFromSrc, imageSize } from "@/lib/images";
-import { usageNotice } from "@/lib/notice";
+import { exportIdentity, usageNotice } from "@/lib/notice";
 import type { Section, TemplateRecord } from "@/lib/types";
 
 function align(value?: string) {
@@ -150,7 +150,7 @@ export async function templateDocx(template: TemplateRecord): Promise<Buffer> {
     new Paragraph({
       children: [
         new TextRun({
-          text: `${template.code}${template.version ? ` · ${template.version}` : ""} · ${template.status}`,
+          text: exportIdentity(template),
           font: "宋体",
           size: 21,
           color: "666666",

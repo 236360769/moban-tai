@@ -58,9 +58,63 @@ export function plainToHtml(value: string): string {
   if (!text) return "";
   const lines = text.split("\n");
   if (lines.length === 1) return `<p>${escapeHtml(lines[0])}</p>`;
-  return lines
-    .map((line, index) => (line.trim() ? plainLineHtml(line.trim(), index) : ""))
-    .join("");
+  const parts: string[] = [];
+  let index = 0;
+  while (index < lines.length) {
+    const table = plainTableAt(lines, index);
+    if (table) {
+      parts.push(table.html);
+      index = table.next;
+      continue;
+    }
+    const line = lines[index]?.trim() ?? "";
+    if (line) parts.push(plainLineHtml(line, index));
+    index += 1;
+  }
+  return parts.join("");
+}
+
+function plainTableAt(lines: string[], index: number): { html: string; next: number } | null {
+  const at = (offset: number) => lines[index + offset]?.trim() ?? "";
+  if (at(0) === "参数项" && at(1) === "数值 / 说明") {
+    return takePairs(lines, index, 2, 5);
+  }
+  if (at(0) === "设备型号 / 吨位" && at(1).startsWith("单价（元 / 台班或元 / 小时") && at(2) === "备注") {
+    return takeRows(lines, index, 3, 3);
+  }
+  if (at(0) === "序号" && at(1) === "设备名称 / 型号" && at(8) === "操作证号（Q2）") {
+    return takeRows(lines, index, 9, 2);
+  }
+  if (at(0) === "项目" && at(1) === "内容" && at(2) === "结算周期 / 单号") {
+    return takePairs(lines, index, 2, 8);
+  }
+  if (at(0) === "项目" && at(1) === "内容" && at(2) === "作业日期 / 地点") {
+    return takePairs(lines, index, 2, 7);
+  }
+  return null;
+}
+
+function takePairs(lines: string[], index: number, columns: number, rows: number): { html: string; next: number } | null {
+  return takeRows(lines, index, columns, rows);
+}
+
+function takeRows(lines: string[], index: number, columns: number, bodyRows: number): { html: string; next: number } | null {
+  const total = columns * (1 + bodyRows);
+  const cells: string[] = [];
+  for (let offset = 0; offset < total; offset += 1) {
+    const cell = lines[index + offset]?.trim() ?? "";
+    if (!cell) return null;
+    cells.push(cell);
+  }
+  const header = cells.slice(0, columns);
+  const body = cells.slice(columns);
+  const head = `<tr>${header.map((cell) => `<th>${escapeHtml(cell)}</th>`).join("")}</tr>`;
+  const rows: string[] = [];
+  for (let row = 0; row < bodyRows; row += 1) {
+    const slice = body.slice(row * columns, row * columns + columns);
+    rows.push(`<tr>${slice.map((cell) => `<td>${escapeHtml(cell)}</td>`).join("")}</tr>`);
+  }
+  return { html: `<table><tbody>${head}${rows.join("")}</tbody></table>`, next: index + total };
 }
 
 export function bodyToHtml(value: string): string {
