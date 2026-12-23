@@ -1,5 +1,6 @@
 import { rejectCrossSite } from "@/lib/csrf";
 import { getTemplate, softDelete, updateTemplate } from "@/lib/store";
+import { syncTemplate } from "@/lib/sync";
 import type { TemplateInput } from "@/lib/types";
 
 export async function GET(_request: Request, context: { params: Promise<{ id: string }> }) {
@@ -16,7 +17,8 @@ export async function PUT(request: Request, context: { params: Promise<{ id: str
   try {
     const body = (await request.json()) as TemplateInput & { note?: string };
     const template = await updateTemplate(id, body, body.note || "保存修改");
-    return Response.json({ template });
+    const sync = await syncTemplate(template.id, "save");
+    return Response.json({ template, sync });
   } catch (error) {
     const message = error instanceof Error ? error.message : "保存失败";
     return Response.json({ error: message }, { status: 400 });
@@ -29,7 +31,8 @@ export async function DELETE(request: Request, context: { params: Promise<{ id: 
   const { id } = await context.params;
   try {
     await softDelete(id);
-    return Response.json({ ok: true });
+    const sync = await syncTemplate(id, "delete");
+    return Response.json({ ok: true, sync });
   } catch (error) {
     const message = error instanceof Error ? error.message : "删除失败";
     return Response.json({ error: message }, { status: 400 });

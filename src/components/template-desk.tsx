@@ -1,14 +1,18 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import { RichBody, RichEditor } from "@/components/rich-editor";
+import { htmlToPlain } from "@/lib/html";
 import { toast } from "sonner";
 import {
   ArchiveRestore,
   Copy,
   FilePlus2,
   History,
+  Download,
   Pencil,
   Plus,
+  RefreshCw,
   Search,
   Trash2,
 } from "lucide-react";
@@ -70,6 +74,23 @@ function statusClass(status: string) {
   return "bg-amber-600 text-white";
 }
 
+async function downloadExport(id: string, format: "docx" | "pdf" | "md") {
+  const response = await fetch(`/api/templates/${id}/export?format=${format}`);
+  if (!response.ok) {
+    toast.error("导出失败");
+    return;
+  }
+  const blob = await response.blob();
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  const header = response.headers.get("content-disposition") ?? "";
+  const matched = /filename\*=UTF-8''([^;]+)/.exec(header);
+  link.href = url;
+  link.download = matched ? decodeURIComponent(matched[1]) : `template.${format}`;
+  link.click();
+  URL.revokeObjectURL(url);
+}
+
 async function api<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, {
     ...init,
@@ -98,6 +119,15 @@ export function TemplateDesk() {
   const [fillOpen, setFillOpen] = useState(false);
   const [revisions, setRevisions] = useState<RevisionRecord[]>([]);
   const [showRevisions, setShowRevisions] = useState(false);
+  const [syncOpen, setSyncOpen] = useState(false);
+  const [syncNote, setSyncNote] = useState("");
+  const [tokenConfigured, setTokenConfigured] = useState(false);
+  const [syncSettings, setSyncSettings] = useState({
+    githubOwner: "236360769",
+    githubRepo: "agent-skills",
+    githubBranch: "main",
+    knowledgePath: "knowledge-base/90-模板库/模板台同步",
+  });
 
   async function reload(keepId?: string | null) {
     setLoading(true);
@@ -126,6 +156,18 @@ export function TemplateDesk() {
     // Initial library load. The lint rule flags the loading flag set at the start of reload.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     void reload(null);
+    void api<{
+      tokenConfigured: boolean;
+      vaultNote: string;
+      settings: typeof syncSettings;
+    }>("/api/sync")
+      .then((result) => {
+        setTokenConfigured(result.tokenConfigured);
+        setSyncNote(result.vaultNote);
+        setSyncSettings(result.settings);
+      })
+      .catch(() => setSyncNote("同步状态暂时读不到。模板仍可在本台保存。"));
+    // The sync status arrives after mount, same as the initial library load.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -143,7 +185,7 @@ export function TemplateDesk() {
       if (stage !== "全部" && item.stage !== stage) return false;
       if (status !== "全部" && item.status !== status) return false;
       if (!q) return true;
-      const hay = `${item.name} ${item.code} ${item.summary} ${item.body} ${item.usageNotes}`.toLowerCase();
+      const hay = `${item.name} ${item.code} ${item.summary} ${htmlToPlain(item.body)} ${item.usageNotes}`.toLowerCase();
       return hay.includes(q);
     });
   }, [pool, query, category, stage, status]);
@@ -182,21 +224,21 @@ export function TemplateDesk() {
     if (!draft) return;
     try {
       if (creating) {
-        const result = await api<{ template: TemplateRecord }>("/api/templates", {
+        const result = await api<{ template: TemplateRecord; sync?: { message: string; ok: boolean } }>("/api/templates", {
           method: "POST",
           body: JSON.stringify(draft),
         });
-        toast.success("模板已新增");
+        toast.success(result.sync?.ok ? "模板已新增，并已同步" : result.sync?.message || "模板已新增");
         setEditing(false);
         setCreating(false);
         setSelectedId(result.template.id);
         await reload(result.template.id);
       } else if (selected) {
-        const result = await api<{ template: TemplateRecord }>(`/api/templates/${selected.id}`, {
+        const result = await api<{ template: TemplateRecord; sync?: { message: string; ok: boolean } }>(`/api/templates/${selected.id}`, {
           method: "PUT",
           body: JSON.stringify({ ...draft, note: "保存格式与内容" }),
         });
-        toast.success("已保存，并留下修订记录");
+        toast.success(result.sync?.ok ? "已保存，并同步到知识库和 GitHub" : result.sync?.message || "已保存，并留下修订记录");
         setEditing(false);
         await reload(result.template.id);
       }
@@ -208,8 +250,8 @@ export function TemplateDesk() {
   async function confirmDelete() {
     if (!pendingDelete) return;
     try {
-      await api(`/api/templates/${pendingDelete.id}`, { method: "DELETE" });
-      toast.success("已移入回收站");
+      const result = await api<{ sync?: { message: string; ok: boolean } }>(`/api/templates/${pendingDelete.id}`, { method: "DELETE" });
+      toast.success(result.sync?.ok ? "已移入回收站，并同步删除" : result.sync?.message || "已移入回收站");
       setPendingDelete(null);
       setEditing(false);
       await reload(null);
@@ -298,6 +340,10 @@ export function TemplateDesk() {
             >
               回收站 {trash.length}
             </Button>
+            <Button variant="outline" onClick={() => setSyncOpen((open) => !open)}>
+              <RefreshCw />
+              同步
+            </Button>
             <Button onClick={startCreate}>
               <FilePlus2 />
               新增模板
@@ -305,6 +351,64 @@ export function TemplateDesk() {
           </div>
         </div>
       </header>
+
+      {syncOpen ? (
+        <div className="mx-auto w-full max-w-[1440px] px-4 pt-4 md:px-6">
+          <div className="rounded-xl border bg-card p-4">
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div>
+                <h2 className="font-medium">知识库与 GitHub 同步</h2>
+                <p className="mt-1 max-w-3xl text-sm text-muted-foreground">{syncNote}</p>
+                <p className="mt-1 text-sm">
+                  {tokenConfigured ? "GitHub 令牌已配置。保存、删除和恢复时会自动同步。" : "还没有 GitHub 令牌。现在保存只写在模板台，配好令牌后会自动同步。"}
+                </p>
+              </div>
+              <Button variant="ghost" size="sm" onClick={() => setSyncOpen(false)}>关闭</Button>
+            </div>
+            <div className="mt-3 grid gap-2 md:grid-cols-2">
+              <Field label="GitHub 所有者" value={syncSettings.githubOwner} onChange={(value) => setSyncSettings({ ...syncSettings, githubOwner: value })} />
+              <Field label="仓库" value={syncSettings.githubRepo} onChange={(value) => setSyncSettings({ ...syncSettings, githubRepo: value })} />
+              <Field label="分支" value={syncSettings.githubBranch} onChange={(value) => setSyncSettings({ ...syncSettings, githubBranch: value })} />
+              <Field label="知识库同步目录" value={syncSettings.knowledgePath} onChange={(value) => setSyncSettings({ ...syncSettings, knowledgePath: value })} />
+            </div>
+            <div className="mt-3 flex flex-wrap gap-2">
+              <Button
+                variant="outline"
+                onClick={() => {
+                  void api("/api/sync", { method: "PUT", body: JSON.stringify(syncSettings) })
+                    .then(() => toast.success("同步目录已保存"))
+                    .catch((err: unknown) => toast.error(err instanceof Error ? err.message : "同步设置保存失败"));
+                }}
+              >
+                保存同步设置
+              </Button>
+              <Button
+                variant="outline"
+                onClick={() => {
+                  void api<{ message: string }>("/api/sync", { method: "POST", body: JSON.stringify({ action: "push" }) })
+                    .then((result) => toast.success(result.message))
+                    .catch((err: unknown) => toast.error(err instanceof Error ? err.message : "同步失败"));
+                }}
+              >
+                把模板库同步出去
+              </Button>
+              <Button
+                variant="outline"
+                onClick={() => {
+                  void api<{ message: string }>("/api/sync", { method: "POST", body: JSON.stringify({ action: "pull" }) })
+                    .then(async (result) => {
+                      toast.success(result.message);
+                      await reload(selectedId);
+                    })
+                    .catch((err: unknown) => toast.error(err instanceof Error ? err.message : "拉取失败"));
+                }}
+              >
+                从知识库同步目录拉取
+              </Button>
+            </div>
+          </div>
+        </div>
+      ) : null}
 
       <div className="mx-auto grid w-full max-w-[1440px] flex-1 gap-4 px-4 py-4 md:grid-cols-[280px_minmax(0,1fr)] md:px-6">
         <aside className="flex flex-col gap-3">
@@ -387,6 +491,12 @@ export function TemplateDesk() {
                         <Pencil />
                         改格式和内容
                       </Button>
+                      <Button variant="outline" onClick={() => downloadExport(selected.id, "docx")}>
+                        <Download />
+                        Word
+                      </Button>
+                      <Button variant="outline" onClick={() => downloadExport(selected.id, "pdf")}>PDF</Button>
+                      <Button variant="outline" onClick={() => downloadExport(selected.id, "md")}>Markdown</Button>
                       <Button variant="outline" onClick={() => setFillOpen(true)}>
                         填写一份
                       </Button>
@@ -433,11 +543,7 @@ export function TemplateDesk() {
                   <Preview sections={selected.sections} />
                 </TabsContent>
                 <TabsContent value="body" className="pt-4">
-                  {selected.body ? (
-                    <pre className="whitespace-pre-wrap rounded-lg bg-muted/60 p-4 font-sans text-sm leading-7">{selected.body}</pre>
-                  ) : (
-                    <p className="text-sm text-muted-foreground">这份模板还没有合同正文。可以在编辑里补上，或只维护上面的表格格式。</p>
-                  )}
+                  <RichBody html={selected.body} />
                 </TabsContent>
                 <TabsContent value="notes" className="space-y-3 pt-4 text-sm leading-6">
                   <p>{selected.usageNotes || "暂无使用说明。"}</p>
@@ -721,10 +827,10 @@ function Editor({
         ))}
       </div>
 
-      <label className="grid gap-1 text-sm">
-        <span>合同或文件正文</span>
-        <Textarea className="min-h-48" value={draft.body} onChange={(e) => patch({ body: e.target.value })} />
-      </label>
+      <div className="grid gap-1 text-sm">
+        <span>合同或文件正文（按 Word 方式编辑）</span>
+        <RichEditor value={draft.body} onChange={(body) => patch({ body })} />
+      </div>
     </div>
   );
 }
@@ -909,6 +1015,6 @@ function renderPlain(template: TemplateRecord): string {
       lines.push("");
     }
   }
-  if (template.body) lines.push(template.body);
+  if (template.body) lines.push(htmlToPlain(template.body));
   return lines.join("\n");
 }

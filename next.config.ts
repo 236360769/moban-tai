@@ -1,7 +1,10 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  serverExternalPackages: ["@electric-sql/pglite"],
+  serverExternalPackages: ["@electric-sql/pglite", "pdfkit"],
+  outputFileTracingIncludes: {
+    "/api/templates/[id]/export": ["./fonts/DroidSansFallbackFull.ttf"],
+  },
   cacheComponents: true,
   partialPrefetching: true,
   turbopack: {

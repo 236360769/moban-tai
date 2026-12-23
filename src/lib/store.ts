@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import seed from "@/data/seed.json";
 import { sql } from "@/lib/db";
+import { looksLikeHtml, sanitizeHtml } from "@/lib/html";
 import type { RevisionRecord, Section, TemplateInput, TemplateRecord } from "@/lib/types";
 
 type Row = {
@@ -17,6 +18,7 @@ type Row = {
   source_note: string;
   sections: Section[] | string;
   body: string;
+  sync_path?: string;
   seeded: boolean;
   deleted_at: string | Date | null;
   created_at: string | Date;
@@ -50,6 +52,7 @@ function mapRow(row: Row): TemplateRecord {
     sourceNote: row.source_note,
     sections: parseSections(row.sections),
     body: row.body,
+    syncPath: row.sync_path ?? "",
     seeded: row.seeded,
     deletedAt: iso(row.deleted_at),
     createdAt: iso(row.created_at) ?? "",
@@ -114,7 +117,9 @@ function clean(input: TemplateInput): TemplateInput {
   const code = input.code.trim();
   if (!name || name.length > 200) throw new Error("模板名称不能为空，且不超过 200 字");
   if (!code || code.length > 80) throw new Error("模板编号不能为空，且不超过 80 字");
-  if ((input.body ?? "").length > 200_000) throw new Error("正文过长");
+  const rawBody = input.body ?? "";
+  if (rawBody.length > 200_000) throw new Error("正文过长");
+  const body = looksLikeHtml(rawBody) ? sanitizeHtml(rawBody) : rawBody;
   if (!Array.isArray(input.sections) || input.sections.length > 200) throw new Error("格式段落过多");
   return {
     code,
@@ -128,7 +133,7 @@ function clean(input: TemplateInput): TemplateInput {
     usageNotes: (input.usageNotes ?? "").trim().slice(0, 4000),
     sourceNote: (input.sourceNote ?? "").trim().slice(0, 1000),
     sections: input.sections,
-    body: input.body ?? "",
+    body,
   };
 }
 

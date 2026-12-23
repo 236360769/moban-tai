@@ -30,6 +30,7 @@ export type TemplateRecord = {
   sourceNote: string;
   sections: Section[];
   body: string;
+  syncPath: string;
   seeded: boolean;
   deletedAt: string | null;
   createdAt: string;

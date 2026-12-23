@@ -128,3 +128,18 @@
     @apply font-sans;
   }
 }
+
+.word-page {
+  font-family: "Songti SC", "SimSun", "Noto Serif SC", "Source Han Serif SC", serif;
+  font-size: 16px;
+  line-height: 1.85;
+  color: #1c1917;
+}
+.word-page h1 { font-size: 22px; font-weight: 700; margin: 0.8em 0 0.4em; }
+.word-page h2 { font-size: 18px; font-weight: 700; margin: 0.7em 0 0.35em; }
+.word-page h3 { font-size: 16px; font-weight: 700; margin: 0.6em 0 0.3em; }
+.word-page p { margin: 0.35em 0; }
+.word-page ul { list-style: disc; padding-left: 1.4em; }
+.word-page ol { list-style: decimal; padding-left: 1.4em; }
+.word-page blockquote { border-left: 3px solid #d6d3d1; padding-left: 0.8em; color: #44403c; }
+.word-page u { text-decoration: underline; }

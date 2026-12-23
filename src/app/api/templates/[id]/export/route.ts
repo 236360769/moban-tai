@@ -1,0 +1,35 @@
+import { downloadName, templateMarkdown } from "@/lib/document";
+import { templateDocx } from "@/lib/export-docx";
+import { templatePdf } from "@/lib/export-pdf";
+import { getTemplate } from "@/lib/store";
+
+export async function GET(request: Request, context: { params: Promise<{ id: string }> }) {
+  const { id } = await context.params;
+  const format = new URL(request.url).searchParams.get("format") ?? "md";
+  const template = await getTemplate(id);
+  if (!template || template.deletedAt) return Response.json({ error: "模板不存在" }, { status: 404 });
+
+  if (format === "md") {
+    return fileResponse(templateMarkdown(template), downloadName(template, "md"), "text/markdown; charset=utf-8");
+  }
+  if (format === "docx") {
+    const buffer = await templateDocx(template);
+    return fileResponse(buffer, downloadName(template, "docx"), "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
+  }
+  if (format === "pdf") {
+    const buffer = await templatePdf(template);
+    return fileResponse(buffer, downloadName(template, "pdf"), "application/pdf");
+  }
+  return Response.json({ error: "只支持导出 md、docx、pdf" }, { status: 400 });
+}
+
+function fileResponse(body: string | Buffer, filename: string, type: string) {
+  const encoded = encodeURIComponent(filename);
+  const payload = typeof body === "string" ? body : new Uint8Array(body);
+  return new Response(payload, {
+    headers: {
+      "content-type": type,
+      "content-disposition": `attachment; filename*=UTF-8''${encoded}`,
+    },
+  });
+}
