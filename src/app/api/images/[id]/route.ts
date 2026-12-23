@@ -1,6 +1,10 @@
 import { getImage } from "@/lib/images";
 
-export async function GET(_request: Request, context: { params: Promise<{ id: string }> }) {
+import { requireViewer } from "@/lib/viewer";
+
+export async function GET(request: Request, context: { params: Promise<{ id: string }> }) {
+  const denied = await requireViewer(request);
+  if (denied) return denied;
   const { id } = await context.params;
   const image = await getImage(id);
   if (!image) return Response.json({ error: "图片不存在" }, { status: 404 });

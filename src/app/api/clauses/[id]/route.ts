@@ -1,7 +1,11 @@
 import { rejectCrossSite } from "@/lib/csrf";
 import { deleteClause, updateClause } from "@/lib/clauses";
 
+import { requireViewer } from "@/lib/viewer";
+
 export async function PUT(request: Request, context: { params: Promise<{ id: string }> }) {
+  const denied = await requireViewer(request);
+  if (denied) return denied;
   const blocked = rejectCrossSite(request);
   if (blocked) return blocked;
   const { id } = await context.params;
@@ -15,6 +19,8 @@ export async function PUT(request: Request, context: { params: Promise<{ id: str
 }
 
 export async function DELETE(request: Request, context: { params: Promise<{ id: string }> }) {
+  const denied = await requireViewer(request);
+  if (denied) return denied;
   const blocked = rejectCrossSite(request);
   if (blocked) return blocked;
   const { id } = await context.params;

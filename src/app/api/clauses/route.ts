@@ -1,7 +1,10 @@
 import { rejectCrossSite } from "@/lib/csrf";
 import { createClause, listClauses } from "@/lib/clauses";
+import { requireViewer } from "@/lib/viewer";
 
-export async function GET() {
+export async function GET(request: Request) {
+  const denied = await requireViewer(request);
+  if (denied) return denied;
   try {
     return Response.json({ clauses: await listClauses() });
   } catch (error) {
@@ -11,6 +14,8 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
+  const denied = await requireViewer(request);
+  if (denied) return denied;
   const blocked = rejectCrossSite(request);
   if (blocked) return blocked;
   try {

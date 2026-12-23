@@ -2,13 +2,19 @@ import { rejectCrossSite } from "@/lib/csrf";
 import { listRevisions, restoreRevision } from "@/lib/store";
 import { syncTemplate } from "@/lib/sync";
 
-export async function GET(_request: Request, context: { params: Promise<{ id: string }> }) {
+import { requireViewer } from "@/lib/viewer";
+
+export async function GET(request: Request, context: { params: Promise<{ id: string }> }) {
+  const denied = await requireViewer(request);
+  if (denied) return denied;
   const { id } = await context.params;
   const revisions = await listRevisions(id);
   return Response.json({ revisions });
 }
 
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
+  const denied = await requireViewer(request);
+  if (denied) return denied;
   const blocked = rejectCrossSite(request);
   if (blocked) return blocked;
   const { id } = await context.params;

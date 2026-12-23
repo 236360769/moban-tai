@@ -1,7 +1,11 @@
 import { rejectCrossSite } from "@/lib/csrf";
 import { importTemplateFile } from "@/lib/import-file";
 
+import { requireViewer } from "@/lib/viewer";
+
 export async function POST(request: Request) {
+  const denied = await requireViewer(request);
+  if (denied) return denied;
   const blocked = rejectCrossSite(request);
   if (blocked) return blocked;
   try {

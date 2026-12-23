@@ -2,9 +2,11 @@ import { rejectCrossSite } from "@/lib/csrf";
 import { getTemplate, softDelete, updateTemplate } from "@/lib/store";
 import { syncTemplate } from "@/lib/sync";
 import type { TemplateInput } from "@/lib/types";
-import { viewerLabel } from "@/lib/viewer";
+import { requireViewer, viewerLabel } from "@/lib/viewer";
 
-export async function GET(_request: Request, context: { params: Promise<{ id: string }> }) {
+export async function GET(request: Request, context: { params: Promise<{ id: string }> }) {
+  const denied = await requireViewer(request);
+  if (denied) return denied;
   const { id } = await context.params;
   const template = await getTemplate(id);
   if (!template) return Response.json({ error: "模板不存在" }, { status: 404 });
@@ -14,6 +16,8 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
 }
 
 export async function PUT(request: Request, context: { params: Promise<{ id: string }> }) {
+  const denied = await requireViewer(request);
+  if (denied) return denied;
   const blocked = rejectCrossSite(request);
   if (blocked) return blocked;
   const { id } = await context.params;
@@ -30,6 +34,8 @@ export async function PUT(request: Request, context: { params: Promise<{ id: str
 }
 
 export async function DELETE(request: Request, context: { params: Promise<{ id: string }> }) {
+  const denied = await requireViewer(request);
+  if (denied) return denied;
   const blocked = rejectCrossSite(request);
   if (blocked) return blocked;
   const { id } = await context.params;

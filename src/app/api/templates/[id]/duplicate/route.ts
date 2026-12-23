@@ -2,7 +2,11 @@ import { rejectCrossSite } from "@/lib/csrf";
 import { duplicateTemplate } from "@/lib/store";
 import { syncTemplate } from "@/lib/sync";
 
+import { requireViewer } from "@/lib/viewer";
+
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
+  const denied = await requireViewer(request);
+  if (denied) return denied;
   const blocked = rejectCrossSite(request);
   if (blocked) return blocked;
   const { id } = await context.params;

@@ -5,7 +5,11 @@ import { templatePdf } from "@/lib/export-pdf";
 import { templateXlsx } from "@/lib/export-xlsx";
 import type { TemplateInput, TemplateRecord } from "@/lib/types";
 
+import { requireViewer } from "@/lib/viewer";
+
 export async function POST(request: Request) {
+  const denied = await requireViewer(request);
+  if (denied) return denied;
   const blocked = rejectCrossSite(request);
   if (blocked) return blocked;
   try {

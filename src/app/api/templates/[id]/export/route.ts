@@ -3,8 +3,11 @@ import { templateDocx } from "@/lib/export-docx";
 import { templatePdf } from "@/lib/export-pdf";
 import { templateXlsx } from "@/lib/export-xlsx";
 import { getTemplate } from "@/lib/store";
+import { requireViewer } from "@/lib/viewer";
 
 export async function GET(request: Request, context: { params: Promise<{ id: string }> }) {
+  const denied = await requireViewer(request);
+  if (denied) return denied;
   const { id } = await context.params;
   const format = new URL(request.url).searchParams.get("format") ?? "md";
   const template = await getTemplate(id);

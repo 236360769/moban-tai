@@ -4,6 +4,8 @@ import { bodyToHtml, escapeHtml, sanitizeHtml } from "@/lib/html";
 import type { Section, TemplateInput } from "@/lib/types";
 
 const MAX_BYTES = 8_000_000;
+const MAX_INFLATED_MEMBER = 12_000_000;
+const MAX_INFLATED_TOTAL = 20_000_000;
 
 export async function importTemplateFile(filename: string, bytes: Buffer): Promise<TemplateInput> {
   if (bytes.length === 0 || bytes.length > MAX_BYTES) throw new Error("文件不能为空，且不超过 8 MB");
@@ -240,6 +242,7 @@ function decodeXml(value: string): string {
 
 function unzip(bytes: Buffer): Map<string, Buffer> {
   const files = new Map<string, Buffer>();
+  let totalInflated = 0;
   let offset = bytes.length - 22;
   while (offset >= 0 && bytes.readUInt32LE(offset) !== 0x06054b50) offset -= 1;
   if (offset < 0) throw new Error("Excel 文件无法读取");
@@ -249,6 +252,7 @@ function unzip(bytes: Buffer): Map<string, Buffer> {
     if (bytes.readUInt32LE(cursor) !== 0x02014b50) throw new Error("Excel 文件无法读取");
     const method = bytes.readUInt16LE(cursor + 10);
     const compressed = bytes.readUInt32LE(cursor + 20);
+    const uncompressed = bytes.readUInt32LE(cursor + 24);
     const nameLength = bytes.readUInt16LE(cursor + 28);
     const extraLength = bytes.readUInt16LE(cursor + 30);
     const commentLength = bytes.readUInt16LE(cursor + 32);
@@ -258,7 +262,14 @@ function unzip(bytes: Buffer): Map<string, Buffer> {
     const localExtra = bytes.readUInt16LE(localOffset + 28);
     const start = localOffset + 30 + localNameLength + localExtra;
     const data = bytes.subarray(start, start + compressed);
-    files.set(name, method === 0 ? Buffer.from(data) : inflateRawSync(data));
+    if (uncompressed > MAX_INFLATED_MEMBER || totalInflated + uncompressed > MAX_INFLATED_TOTAL) {
+      throw new Error("Excel 文件解开后过大");
+    }
+    const inflated = method === 0 ? Buffer.from(data) : inflateRawSync(data, { maxOutputLength: MAX_INFLATED_MEMBER });
+    if (inflated.length > MAX_INFLATED_MEMBER) throw new Error("Excel 文件解开后过大");
+    totalInflated += inflated.length;
+    if (totalInflated > MAX_INFLATED_TOTAL) throw new Error("Excel 文件解开后过大");
+    files.set(name, inflated);
     cursor += 46 + nameLength + extraLength + commentLength;
   }
   return files;

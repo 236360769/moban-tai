@@ -1,7 +1,11 @@
 import { rejectCrossSite } from "@/lib/csrf";
 import { getSyncSettings, pullFromGitHub, recentSyncEvents, saveSyncSettings, syncAll, syncStatus } from "@/lib/sync";
 
-export async function GET() {
+import { requireViewer } from "@/lib/viewer";
+
+export async function GET(request: Request) {
+  const denied = await requireViewer(request);
+  if (denied) return denied;
   try {
     const [settings, events] = await Promise.all([getSyncSettings(), recentSyncEvents()]);
     return Response.json({ settings, events, ...syncStatus() });
@@ -12,6 +16,8 @@ export async function GET() {
 }
 
 export async function PUT(request: Request) {
+  const denied = await requireViewer(request);
+  if (denied) return denied;
   const blocked = rejectCrossSite(request);
   if (blocked) return blocked;
   try {
@@ -35,6 +41,8 @@ export async function PUT(request: Request) {
 }
 
 export async function POST(request: Request) {
+  const denied = await requireViewer(request);
+  if (denied) return denied;
   const blocked = rejectCrossSite(request);
   if (blocked) return blocked;
   try {

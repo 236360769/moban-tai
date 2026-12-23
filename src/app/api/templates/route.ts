@@ -2,9 +2,11 @@ import { rejectCrossSite } from "@/lib/csrf";
 import { createTemplate, listTemplates } from "@/lib/store";
 import { syncTemplate } from "@/lib/sync";
 import type { TemplateInput } from "@/lib/types";
-import { viewerLabel } from "@/lib/viewer";
+import { requireViewer, viewerLabel } from "@/lib/viewer";
 
 export async function GET(request: Request) {
+  const denied = await requireViewer(request);
+  if (denied) return denied;
   const trash = new URL(request.url).searchParams.get("trash") === "1";
   try {
     const templates = await listTemplates(trash);
@@ -16,6 +18,8 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
+  const denied = await requireViewer(request);
+  if (denied) return denied;
   const blocked = rejectCrossSite(request);
   if (blocked) return blocked;
   try {

@@ -1,4 +1,9 @@
-import { getIdentity } from "../../cursor/identity";
+import { getIdentity, requireIdentity } from "../../cursor/identity";
+
+export async function requireViewer(request: Request): Promise<Response | null> {
+  const identity = await requireIdentity(request);
+  return identity instanceof Response ? identity : null;
+}
 
 export async function viewerLabel(request: Request): Promise<string> {
   const identity = await getIdentity(request);
